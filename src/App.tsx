@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './db/db';
 import { Header } from './components/Header';
@@ -9,6 +9,7 @@ import { LanguageProvider, useLanguage } from './i18n';
 
 type Tab = 'scan' | 'structure' | 'books';
 const ACTIVE_TAB_KEY = 'knihovnik_active_tab';
+const AccountPanel = lazy(() => import('./components/AccountPanel').then(({ AccountPanel }) => ({ default: AccountPanel })));
 
 function readActiveTab(): Tab {
   try {
@@ -54,6 +55,7 @@ function AppContent() {
   return (
     <div className="min-h-screen supports-[height:100dvh]:min-h-dvh bg-slate-100 flex flex-col app-font">
       <Header activeTab={activeTab} setActiveTab={setActiveTab} />
+      <Suspense fallback={null}><AccountPanel /></Suspense>
 
       <main tabIndex={-1} className="grow">
         {activeTab === 'scan' && (
