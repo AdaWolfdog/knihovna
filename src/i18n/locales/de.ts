@@ -11,6 +11,7 @@ export const de: Record<TranslationKey, string> = {
   footerText: 'Anwendung zur Erfassung und zum Scannen von Büchern',
 
   themeSelect: 'Farbschema wählen',
+  fontSelect: 'Schriftart wählen',
   themeForest: 'Waldlesezimmer',
   themeBlueprint: 'Blaudruck',
   themeNight: 'Nachtlesezimmer',

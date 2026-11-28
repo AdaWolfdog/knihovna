@@ -25,6 +25,7 @@ describe('Header component', () => {
     });
     container.remove();
     delete document.documentElement.dataset.theme;
+    delete document.documentElement.dataset.font;
   });
 
   it('renders the app title without a subtitle', async () => {
@@ -110,6 +111,38 @@ describe('Header component', () => {
     await act(async () => root.render(header));
     expect(getThemeSelect().value).toBe('mono-dark');
     await choose('forest');
+  });
+
+  it('shows the font choices next to the theme and restores the selected font', async () => {
+    const header = <Header activeTab="scan" setActiveTab={vi.fn()} />;
+    await act(async () => root.render(header));
+
+    const getTrigger = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Výběr písma"]')!;
+    const getMenu = () => document.getElementById(getTrigger().getAttribute('aria-controls')!)!;
+    expect(getTrigger().parentElement?.previousElementSibling?.querySelector('select')?.ariaLabel)
+      .toBe('Výběr motivu');
+    expect(document.documentElement.dataset.font).toBe('default');
+    expect(getMenu().hidden).toBe(true);
+
+    await act(async () => getTrigger().click());
+    expect(getMenu().hidden).toBe(false);
+    const options = Array.from(getMenu().querySelectorAll('button'));
+    expect(options.map((option) => option.textContent?.trim()))
+      .toEqual(['Default', 'Klasika', 'Poznámky', 'Inkoust', 'Basic', 'Psací stroj']);
+
+    await act(async () => options[2].click());
+    expect(getMenu().hidden).toBe(true);
+    expect(getTrigger().ariaLabel).toBe('Výběr písma · Poznámky');
+    expect(document.documentElement.dataset.font).toBe('notes');
+    expect(document.activeElement).toBe(getTrigger());
+
+    await act(async () => root.render(null));
+    await act(async () => root.render(header));
+    expect(getTrigger().ariaLabel).toBe('Výběr písma · Poznámky');
+
+    await act(async () => getTrigger().click());
+    await act(async () => getMenu().querySelector('button')?.click());
+    expect(document.documentElement.dataset.font).toBe('default');
   });
 
   it('toggles collapsible menu on mobile and auto-collapses on tab change', async () => {

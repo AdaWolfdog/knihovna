@@ -1,4 +1,9 @@
 @import "tailwindcss";
+@import "@fontsource/baskervville/400.css";
+@import "@fontsource/caveat/400.css";
+@import "@fontsource/marck-script/400.css";
+@import "@fontsource/bricolage-grotesque/400.css";
+@import "@fontsource/ibm-plex-mono/400.css";
 
 /* Lesní čítárna. Keep the existing utility families mapped to their UI roles. */
 @theme {
@@ -438,6 +443,34 @@ body {
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--color-slate-100);
   color: var(--color-slate-900);
+}
+
+.app-font {
+  font-family: var(--app-font, var(--font-sans));
+}
+
+[data-font="default"] {
+  --app-font: var(--font-sans);
+}
+
+[data-font="classic"] {
+  --app-font: "Baskervville", Georgia, serif;
+}
+
+[data-font="notes"] {
+  --app-font: "Caveat", cursive;
+}
+
+[data-font="ink"] {
+  --app-font: "Marck Script", cursive;
+}
+
+[data-font="basic"] {
+  --app-font: "Bricolage Grotesque", var(--font-sans);
+}
+
+[data-font="typewriter"] {
+  --app-font: "IBM Plex Mono", var(--font-mono);
 }
 
 .book-list-return-space {

@@ -9,6 +9,7 @@ export const cs = {
   footerText: 'Aplikace pro evidenci a skenování knih',
 
   themeSelect: 'Výběr motivu',
+  fontSelect: 'Výběr písma',
   themeForest: 'Lesní čítárna',
   themeBlueprint: 'Modrotisk',
   themeNight: 'Noční čítárna',

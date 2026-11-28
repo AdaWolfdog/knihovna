@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { QrCode, Library as LibraryIcon, BookOpen, Download, ChevronUp, Globe } from 'lucide-react';
 import { useLanguage, LANGUAGES, type Language } from '../i18n';
+import { FontSelect } from './FontSelect';
 import { ThemeSelect } from './ThemeSelect';
 
 interface HeaderProps {
@@ -58,6 +59,7 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
                 </div>
                 <ThemeSelect />
+                <FontSelect />
               </div>
             </div>
 

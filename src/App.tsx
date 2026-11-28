@@ -52,7 +52,7 @@ function AppContent() {
   const activeShelfId = activeShelf?.id ?? null;
 
   return (
-    <div className="min-h-screen supports-[height:100dvh]:min-h-dvh bg-slate-100 flex flex-col font-sans">
+    <div className="min-h-screen supports-[height:100dvh]:min-h-dvh bg-slate-100 flex flex-col app-font">
       <Header activeTab={activeTab} setActiveTab={setActiveTab} />
 
       <main tabIndex={-1} className="grow">

@@ -11,6 +11,7 @@ export const en: Record<TranslationKey, string> = {
   footerText: 'Application for book inventory and scanning',
 
   themeSelect: 'Choose theme',
+  fontSelect: 'Choose font',
   themeForest: 'Forest Reading Room',
   themeBlueprint: 'Blueprint',
   themeNight: 'Night Reading Room',
