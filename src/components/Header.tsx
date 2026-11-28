@@ -6,12 +6,14 @@ import { ThemeSelect } from './ThemeSelect';
 
 interface HeaderProps {
   activeTab: 'scan' | 'structure' | 'books';
+  readOnly?: boolean;
   setActiveTab: (tab: 'scan' | 'structure' | 'books') => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   setActiveTab,
+  readOnly = false,
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { language, setLanguage, t } = useLanguage();
@@ -80,6 +82,7 @@ export const Header: React.FC<HeaderProps> = ({
           <div className={`${!isMobileMenuOpen ? 'hidden sm:block' : 'block'} w-full lg:w-auto`}>
             <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
               <nav className="flex bg-chrome-panel p-1 rounded-lg max-sm:wrap-anywhere">
+                {!readOnly && <>
                 <button
                   type="button"
                   onClick={() => {
@@ -111,6 +114,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <LibraryIcon className="w-4 h-4" />
                   <span>{t('navStructure')}</span>
                 </button>
+                </>}
 
                 <button
                   type="button"

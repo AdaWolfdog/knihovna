@@ -1,9 +1,10 @@
+import { useDatabase } from '../db/DatabaseContext';
 import { BookCoverImage } from './BookCoverImage';
 import React, { useEffect, useRef, useState } from 'react';
 import { BrowserMultiFormatReader, BarcodeFormat, DecodeHintType } from '@zxing/library';
 import { getMissingBookDetails, lookupBookByIsbnDetailed, normalizeIsbn } from '../services/isbnService';
 import { isValidIsbnChecksum, recognizeIsbnFromSource } from '../services/isbnOcrService';
-import { db, type Book } from '../db/db';
+import { type Book } from '../db/db';
 import { Camera, Search, CheckCircle, AlertCircle, RefreshCw, BookPlus, Zap, SkipForward, ArrowRight, Image as ImageIcon, RotateCcw, Edit3 } from 'lucide-react';
 import { DuplicateModal } from './DuplicateModal';
 import { ManualBookModal } from './ManualBookModal';
@@ -31,6 +32,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   onNavigateToStructure,
 }) => {
   const { t } = useLanguage();
+  const { db } = useDatabase();
   const [shelfDetails, setShelfDetails] = useState<{
     shelfId: number;
     shelfName: string;

@@ -1,6 +1,7 @@
+import { useDatabase } from '../db/DatabaseContext';
 import { useState } from 'react';
 import { Edit3, FolderInput, RefreshCw, Trash2 } from 'lucide-react';
-import { db, type Book } from '../db/db';
+import { type Book } from '../db/db';
 import { useLanguage } from '../i18n';
 import { resolveBookCoverForRefresh } from '../services/bookCoverService';
 import { getMissingBookDetails, lookupBookByIsbnDetailed, normalizeIsbn, toIsbn13 } from '../services/isbnService';
@@ -15,6 +16,7 @@ interface BookActionsProps {
 const editClassName = 'rounded-lg p-1.5 text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-600 cursor-pointer';
 
 export function BookActions({ book, onMove, onEdit, onDelete }: BookActionsProps) {
+  const { db, readOnly } = useDatabase();
   const { t } = useLanguage();
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<'refreshBookSuccess' | 'refreshBookNoChanges' | 'refreshBookError'>();
@@ -55,6 +57,8 @@ export function BookActions({ book, onMove, onEdit, onDelete }: BookActionsProps
       setLoading(false);
     }
   };
+
+  if (readOnly) return null;
 
   return (
     <div className="flex min-w-0 flex-col items-end gap-1">

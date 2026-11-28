@@ -1,3 +1,4 @@
+import { useDatabase } from '../db/DatabaseContext';
 import { moveBookToShelf, type Book, type Library, type Room, type Shelf } from '../db/db';
 import { useLanguage } from '../i18n';
 import { MoveLocationDialog, type MoveDestinationLibrary } from './MoveLocationDialog';
@@ -12,6 +13,7 @@ interface MoveBookDialogProps {
 
 export function MoveBookDialog({ book, libraries, rooms, shelves, onClose }: MoveBookDialogProps) {
   const { language, t } = useLanguage();
+  const { db } = useDatabase();
   const collator = new Intl.Collator(language === 'emoji' ? 'cs' : language, { numeric: true });
   const byName = (left: { name: string }, right: { name: string }) => collator.compare(left.name, right.name);
   const shelvesByRoom = new Map<number, { id: number; libraryId: number; name: string }[]>();
@@ -50,7 +52,7 @@ export function MoveBookDialog({ book, libraries, rooms, shelves, onClose }: Mov
         if (book.id === undefined || roomId === undefined || shelfId === undefined) {
           throw new Error('A destination shelf is required');
         }
-        await moveBookToShelf(book.id, book.shelfId, { libraryId, roomId, shelfId }, quantity);
+        await moveBookToShelf(book.id, book.shelfId, { libraryId, roomId, shelfId }, quantity, db);
       }}
       onClose={onClose}
     />

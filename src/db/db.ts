@@ -1,4 +1,4 @@
-import Dexie, { type Table } from 'dexie';
+import Dexie, { type DexieOptions, type Table } from 'dexie';
 
 export interface Library {
   id?: number;
@@ -54,8 +54,8 @@ export class LibraryDatabase extends Dexie {
   shelves!: Table<Shelf>;
   books!: Table<Book>;
 
-  constructor() {
-    super('LibraryManagerDB');
+  constructor(name = 'LibraryManagerDB', options?: DexieOptions) {
+    super(name, options);
     this.version(1).stores({
       libraries: '++id, name, createdAt',
       rooms: '++id, libraryId, name',
@@ -71,16 +71,17 @@ export async function changeBookQuantity(
   id: number,
   delta: -1 | 1,
   confirmDeletion: () => boolean,
+  database = db,
 ) {
-  const changeQuantity = (allowDeletion: boolean) => db.transaction('rw', db.books, async () => {
-    const book = await db.books.get(id);
+  const changeQuantity = (allowDeletion: boolean) => database.transaction('rw', database.books, async () => {
+    const book = await database.books.get(id);
     if (!book) return;
 
     const quantity = (book.quantity || 1) + delta;
     if (quantity > 0) {
-      await db.books.update(id, { quantity });
+      await database.books.update(id, { quantity });
     } else if (allowDeletion) {
-      await db.books.delete(id);
+      await database.books.delete(id);
     } else {
       return 'confirmDeletion';
     }
@@ -92,29 +93,29 @@ export async function changeBookQuantity(
   }
 }
 
-export async function moveRoomToLibrary(roomId: number, libraryId: number) {
-  return db.transaction('rw', [db.libraries, db.rooms, db.shelves, db.books], async () => {
-    const room = await db.rooms.get(roomId);
-    if (!room || !await db.libraries.get(libraryId)) throw new Error('The room or target library no longer exists');
+export async function moveRoomToLibrary(roomId: number, libraryId: number, database = db) {
+  return database.transaction('rw', [database.libraries, database.rooms, database.shelves, database.books], async () => {
+    const room = await database.rooms.get(roomId);
+    if (!room || !await database.libraries.get(libraryId)) throw new Error('The room or target library no longer exists');
     if (room.libraryId === libraryId) return;
 
-    await db.rooms.update(roomId, { libraryId });
-    await db.shelves.where('roomId').equals(roomId).modify({ libraryId });
-    await db.books.where('roomId').equals(roomId).modify({ libraryId });
+    await database.rooms.update(roomId, { libraryId });
+    await database.shelves.where('roomId').equals(roomId).modify({ libraryId });
+    await database.books.where('roomId').equals(roomId).modify({ libraryId });
   });
 }
 
-export async function moveShelfToRoom(shelfId: number, roomId: number, libraryId: number) {
-  return db.transaction('rw', [db.libraries, db.rooms, db.shelves, db.books], async () => {
-    const shelf = await db.shelves.get(shelfId);
-    const room = await db.rooms.get(roomId);
-    if (!shelf || room?.libraryId !== libraryId || !await db.libraries.get(libraryId)) {
+export async function moveShelfToRoom(shelfId: number, roomId: number, libraryId: number, database = db) {
+  return database.transaction('rw', [database.libraries, database.rooms, database.shelves, database.books], async () => {
+    const shelf = await database.shelves.get(shelfId);
+    const room = await database.rooms.get(roomId);
+    if (!shelf || room?.libraryId !== libraryId || !await database.libraries.get(libraryId)) {
       throw new Error('The shelf or target room no longer exists');
     }
     const location = { roomId, libraryId };
     if (shelf.roomId !== roomId || shelf.libraryId !== libraryId) {
-      await db.shelves.update(shelfId, location);
-      await db.books.where('shelfId').equals(shelfId).modify(location);
+      await database.shelves.update(shelfId, location);
+      await database.books.where('shelfId').equals(shelfId).modify(location);
     }
   });
 }
@@ -124,15 +125,16 @@ export async function moveBookToShelf(
   sourceShelfId: number,
   destination: Pick<Book, 'libraryId' | 'roomId' | 'shelfId'>,
   quantity: number,
+  database = db,
 ) {
   const { libraryId, roomId, shelfId } = destination;
-  await db.transaction('rw', [db.libraries, db.rooms, db.shelves, db.books], async () => {
-    const book = await db.books.get(bookId);
-    const shelf = await db.shelves.get(shelfId);
-    const room = await db.rooms.get(roomId);
+  await database.transaction('rw', [database.libraries, database.rooms, database.shelves, database.books], async () => {
+    const book = await database.books.get(bookId);
+    const shelf = await database.shelves.get(shelfId);
+    const room = await database.rooms.get(roomId);
     if (!book || book.shelfId !== sourceShelfId || shelfId === sourceShelfId
       || shelf?.roomId !== roomId || shelf.libraryId !== libraryId
-      || room?.libraryId !== libraryId || !await db.libraries.get(libraryId)) {
+      || room?.libraryId !== libraryId || !await database.libraries.get(libraryId)) {
       throw new Error('The book location or destination shelf changed');
     }
 
@@ -142,10 +144,10 @@ export async function moveBookToShelf(
     }
 
     if (quantity === availableCopies) {
-      await db.books.update(bookId, { libraryId, roomId, shelfId });
+      await database.books.update(bookId, { libraryId, roomId, shelfId });
     } else {
-      await db.books.update(bookId, { quantity: availableCopies - quantity });
-      await db.books.add({ ...book, id: undefined, libraryId, roomId, shelfId, quantity });
+      await database.books.update(bookId, { quantity: availableCopies - quantity });
+      await database.books.add({ ...book, id: undefined, libraryId, roomId, shelfId, quantity });
     }
   });
 }

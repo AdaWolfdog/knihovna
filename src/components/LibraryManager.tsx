@@ -1,3 +1,4 @@
+import { useDatabase } from '../db/DatabaseContext';
 import { BackToTop } from './BackToTop';
 import { BookCoverImage } from './BookCoverImage';
 import { attachStickyBookTable } from './stickyBookTable';
@@ -14,7 +15,7 @@ import { DEFAULT_LIBRARY_COLOR, LIBRARY_COLORS } from './libraryColors';
 import { BookQuantityControl } from './BookQuantityControl';
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, moveRoomToLibrary, moveShelfToRoom, type Book, type Library, type Room, type Shelf } from '../db/db';
+import { moveRoomToLibrary, moveShelfToRoom, type Book, type Library, type Room, type Shelf } from '../db/db';
 import { Plus, Trash2, Edit3, Check, X, FolderInput, Library as LibraryIcon, Folder, BookmarkCheck, ChevronRight, Eye, BookOpen, Image as ImageIcon, Smartphone } from 'lucide-react';
 import { ManualBookModal } from './ManualBookModal';
 import { useLanguage } from '../i18n';
@@ -42,6 +43,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   onSelectShelfForScanning,
 }) => {
   const { language, t, translateDynamic } = useLanguage();
+  const { db, cloud } = useDatabase();
   const isMobileLandscapeTable = useMobileLandscapeTable();
   const libraries = useLiveQuery(() => db.libraries.toArray(), []) || [];
   const rooms = useLiveQuery(() => db.rooms.toArray(), []) || [];
@@ -262,11 +264,11 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
     const id = location.item.id;
     if (id === undefined) return;
     if (location.kind === 'room') {
-      await moveRoomToLibrary(id, libraryId);
+      await moveRoomToLibrary(id, libraryId, db);
       setSelectedLibraryId(libraryId);
       setSelectedRoomId(id);
     } else if (roomId !== undefined) {
-      await moveShelfToRoom(id, roomId, libraryId);
+      await moveShelfToRoom(id, roomId, libraryId, db);
       setSelectedLibraryId(libraryId);
       setSelectedRoomId(roomId);
       setActiveShelfId(id);
@@ -375,13 +377,13 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
             </h3>
             <div className="flex shrink-0 items-center gap-1.5">
               {renderLocationSort('libraries')}
-              <button
+              {!cloud && <button
                 onClick={() => setShowAddLibrary(!showAddLibrary)}
                 className="p-1.5 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-lg transition cursor-pointer"
                 title={t('addLibraryTitle')}
               >
                 <Plus className="w-4 h-4" />
-              </button>
+              </button>}
             </div>
           </div>
 
@@ -552,7 +554,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
-                      <button
+                      {!cloud && <button
                         onClick={(e) => {
                           e.stopPropagation();
                           handleDeleteLibrary(lib.id!);
@@ -561,7 +563,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                         title={t('deleteLibraryTooltip')}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </button>}
                     </div>
                   </div>
                 );

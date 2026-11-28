@@ -1,9 +1,17 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { CloudLibraryPanel } from './CloudLibraryPanel';
+import type { CloudSession } from '../firebase/cloudSession';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { useLanguage, type TranslationKey } from '../i18n';
 import { logIn, logOut, registerAccount, resetPassword, watchAccount } from '../firebase/auth';
 
-export function AccountPanel() {
+interface AccountPanelProps {
+  onSessionChange: (session: CloudSession | null) => void;
+  onSessionName: (name: string) => void;
+}
+
+export function AccountPanel({ onSessionChange, onSessionName }: AccountPanelProps) {
+  const beforeSignOut = useRef(() => true);
   const { t } = useLanguage();
   const [user, setUser] = useState<User | null | undefined>();
   const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
@@ -48,6 +56,7 @@ export function AccountPanel() {
   }
 
   async function disconnect() {
+    if (!beforeSignOut.current()) return;
     setPending(true);
     setMessage('');
     try {
@@ -75,6 +84,8 @@ export function AccountPanel() {
             <button className={actionClass} type="button" disabled={pending} onClick={() => void disconnect()}>
               {t('accountLogout')}
             </button>
+            <CloudLibraryPanel key={user.uid} user={user} onSessionChange={onSessionChange} onSessionName={onSessionName}
+              beforeSignOut={beforeSignOut} />
           </>
         ) : (
           <form className="grid gap-3" onSubmit={submit}>
@@ -104,7 +115,7 @@ export function AccountPanel() {
             </div>
           </form>
         )}
-        <p className="text-sm text-slate-600">{t('accountLocalData')}</p>
+        {!user && <p className="text-sm text-slate-600">{t('accountLocalData')}</p>}
         {message && <p role={failed ? 'alert' : 'status'}>{t(message)}</p>}
       </div>
     </details>

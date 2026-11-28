@@ -1,5 +1,5 @@
+import { useDatabase } from '../db/DatabaseContext';
 import { useEffect, useState, type ReactNode } from 'react';
-import { db } from '../db/db';
 import { toIsbn13 } from '../services/isbnService';
 import { getCoverSourcePage, hasCoverDimensions, resolveBackgroundBookCover } from '../services/bookCoverService';
 
@@ -14,6 +14,7 @@ interface BookCoverImageProps {
 }
 
 export function BookCoverImage({ src, isbn, bookId, alt, className, loading, fallback }: BookCoverImageProps) {
+  const { db, readOnly } = useDatabase();
   const [failedSrc, setFailedSrc] = useState<string>();
   const [found, setFound] = useState<{ key: string; url?: string }>();
   const savedUrl = src?.trim() || undefined;
@@ -27,7 +28,7 @@ export function BookCoverImage({ src, isbn, bookId, alt, className, loading, fal
     void resolveBackgroundBookCover(isbn, savedUrl).then((url) => {
       if (!url) return;
       if (mounted) setFound({ key: lookupKey, url });
-      if (bookId === undefined) return;
+      if (!mounted || readOnly || bookId === undefined) return;
 
       // A user may edit the book or add a cover while the image is loading.
       return db.transaction('rw', db.books, async () => {
@@ -39,7 +40,7 @@ export function BookCoverImage({ src, isbn, bookId, alt, className, loading, fal
     }).catch((error: unknown) => console.warn('Could not save the background book cover', error));
 
     return () => { mounted = false; };
-  }, [bookId, isbn, lookupKey, needsCover, savedUrl]);
+  }, [bookId, db, isbn, lookupKey, needsCover, readOnly, savedUrl]);
 
   const displayUrl = needsCover ? (found?.key === lookupKey ? found.url : undefined) : savedUrl;
   if (!displayUrl) return fallback;

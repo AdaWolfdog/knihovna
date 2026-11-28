@@ -1,3 +1,4 @@
+import { useDatabase } from '../db/DatabaseContext';
 import { BackToTop } from './BackToTop';
 import { BookCoverImage } from './BookCoverImage';
 import { attachStickyBookTable } from './stickyBookTable';
@@ -11,7 +12,7 @@ import { DEFAULT_LIBRARY_COLOR } from './libraryColors';
 import { BookQuantityControl } from './BookQuantityControl';
 import React, { useState, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, type Book } from '../db/db';
+import { type Book } from '../db/db';
 import { exportToXLSX, exportToCSV, prepareExportData } from '../services/exportService';
 import { Search, BookOpen, FileSpreadsheet, FileText, Filter, Image as ImageIcon, Smartphone } from 'lucide-react';
 import { ManualBookModal } from './ManualBookModal';
@@ -19,6 +20,7 @@ import { useLanguage } from '../i18n';
 
 export const BookListTab: React.FC = () => {
   const { t, translateDynamic } = useLanguage();
+  const { db, readOnly } = useDatabase();
   const isMobileLandscapeTable = useMobileLandscapeTable();
   const books = useLiveQuery(() => db.books.toArray(), []) || [];
   const libraries = useLiveQuery(() => db.libraries.toArray(), []) || [];
@@ -124,7 +126,7 @@ export const BookListTab: React.FC = () => {
     return shelves;
   }, [shelves, selectedLibraryFilter, selectedRoomFilter]);
 
-  const renderBookActions = (book: Book) => (
+  const renderBookActions = (book: Book) => readOnly ? null : (
     <BookActions
       book={book}
       onMove={book.id === undefined ? undefined : () => setMovingBook(book)}

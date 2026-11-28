@@ -4,12 +4,13 @@ import {
   getAuth,
   onAuthStateChanged,
   sendPasswordResetEmail,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   signOut,
   type User,
 } from 'firebase/auth';
 
-const app = initializeApp({
+export const app = initializeApp({
   apiKey: 'AIzaSyAV8jyRFtVOZljRUpqRriOnDtf_3zOuAdo',
   authDomain: 'iknihovna.firebaseapp.com',
   projectId: 'iknihovna',
@@ -38,4 +39,14 @@ export function logOut() {
 
 export function resetPassword(email: string) {
   return sendPasswordResetEmail(auth, email.trim());
+}
+
+export function sendVerification(user: User) {
+  return sendEmailVerification(user);
+}
+
+export async function refreshVerification(user: User) {
+  await user.reload();
+  await user.getIdToken(true);
+  return user.emailVerified;
 }
