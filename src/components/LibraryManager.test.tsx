@@ -133,7 +133,7 @@ describe('LibraryManager shelf books section', () => {
         root.render(<LibraryManager activeShelfId={100} setActiveShelfId={setActiveShelfId} onSelectShelfForScanning={onSelectShelfForScanning} />);
       });
       const counts = [...container.querySelectorAll('h3')]
-        .filter((heading) => /Virtuální knihovny|Místnosti|Police/.test(heading.textContent ?? ''))
+        .filter((heading) => /^(?:1\. Virtuální knihovny|2\. Místnosti|Police)$/.test(heading.textContent ?? ''))
         .map((heading) => heading.parentElement?.parentElement?.textContent);
       expect(counts).toHaveLength(3);
       for (const count of counts) expect(count).toContain(label);
