@@ -16,7 +16,7 @@ interface BookActionsProps {
 const editClassName = 'rounded-lg p-1.5 text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-600 cursor-pointer';
 
 export function BookActions({ book, onMove, onEdit, onDelete }: BookActionsProps) {
-  const { db, readOnly } = useDatabase();
+  const { db, canEdit } = useDatabase();
   const { t } = useLanguage();
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<'refreshBookSuccess' | 'refreshBookNoChanges' | 'refreshBookError'>();
@@ -58,7 +58,7 @@ export function BookActions({ book, onMove, onEdit, onDelete }: BookActionsProps
     }
   };
 
-  if (readOnly) return null;
+  if (!canEdit(book.libraryId)) return null;
 
   return (
     <div className="flex min-w-0 flex-col items-end gap-1">

@@ -1,7 +1,7 @@
 import type { User } from 'firebase/auth';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { DatabaseContext, useDatabase } from './db/DatabaseContext';
-import type { CloudSession, SyncStatus } from './firebase/cloudSession';
+import type { CloudSession, SyncStatus } from './firebase/cloudWorkspace';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './db/db';
@@ -26,19 +26,19 @@ function readActiveTab(): Tab {
 }
 
 function LibraryContent({ tab, setActiveTab }: { tab: Tab; setActiveTab: (tab: Tab) => void }) {
-  const { db, cloud, readOnly } = useDatabase();
+  const { db, cloud, canEdit } = useDatabase();
   const [selectedShelfId, setActiveShelfId] = useState<number | null>(null);
-  const activeTab = readOnly ? 'books' : tab;
   const shelves = useLiveQuery(() => db.shelves.toArray(), [db]) || [];
 
   const activeShelf = shelves.find((shelf) => shelf.id === selectedShelfId) ?? shelves[0];
+  const scanShelf = activeShelf && canEdit(activeShelf.libraryId) ? activeShelf : shelves.find((shelf) => canEdit(shelf.libraryId));
 
   return (
     <>
-      {activeTab === 'scan' && (
-        <ScannerTab activeShelfId={activeShelf?.id ?? null} onNavigateToStructure={() => setActiveTab('structure')} />
+      {tab === 'scan' && (
+        <ScannerTab activeShelfId={scanShelf?.id ?? null} onNavigateToStructure={() => setActiveTab('structure')} />
       )}
-      {activeTab === 'structure' && (
+      {tab === 'structure' && (
         <LibraryManager
           activeShelfId={activeShelf?.id ?? null}
           setActiveShelfId={setActiveShelfId}
@@ -48,7 +48,7 @@ function LibraryContent({ tab, setActiveTab }: { tab: Tab; setActiveTab: (tab: T
           }}
         />
       )}
-      {activeTab === 'books' && <BookListTab key={cloud ? 'cloud' : 'local'} />}
+      {tab === 'books' && <BookListTab key={cloud ? 'cloud' : 'local'} />}
     </>
   );
 }
@@ -56,7 +56,6 @@ function LibraryContent({ tab, setActiveTab }: { tab: Tab; setActiveTab: (tab: T
 function AppContent({ user }: { user: User | null | undefined }) {
   const [activeTab, setActiveTabState] = useState(readActiveTab);
   const [session, setSession] = useState<CloudSession | null>(null);
-  const [sessionName, setSessionName] = useState('');
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('ready');
   const { t } = useLanguage();
 
@@ -84,23 +83,25 @@ function AppContent({ user }: { user: User | null | undefined }) {
 
   return (
     <div className="min-h-screen supports-[height:100dvh]:min-h-dvh bg-slate-100 flex flex-col app-font">
-      <Header activeTab={session?.readOnly ? 'books' : activeTab} setActiveTab={setActiveTab} readOnly={session?.readOnly} />
-      <Suspense fallback={null}><AccountPanel user={user} onSessionChange={setSession} onSessionName={setSessionName} onSyncStatus={setSyncStatus} /></Suspense>
+      <Header activeTab={activeTab} setActiveTab={setActiveTab} account={
+        <Suspense fallback={null}>
+          <AccountPanel user={user} onSessionChange={setSession} onSyncStatus={setSyncStatus} />
+        </Suspense>
+      } />
 
       {session && (
         <div className="mx-auto w-full max-w-6xl px-4 pt-3 text-sm text-slate-700 wrap-anywhere">
-          {t('cloudViewing', { name: sessionName })}
-          {session.readOnly && ` · ${t('cloudReader')}`}
+          {t('cloudTitle')}
           {syncStatus !== 'ready' && (
-            <p role={syncStatus === 'saving' ? 'status' : 'alert'} className="mt-1">
-              {t(syncStatus === 'saving' ? 'cloudSaving' : syncStatus === 'conflict' ? 'cloudConflict' : 'cloudSyncFailed')}
+            <p role={syncStatus === 'failed' || syncStatus === 'conflict' ? 'alert' : 'status'} className="mt-1">
+              {t(syncStatus === 'loading' ? 'cloudLoading' : syncStatus === 'saving' ? 'cloudSaving' : syncStatus === 'conflict' ? 'cloudConflict' : 'cloudSyncFailed')}
             </p>
           )}
         </div>
       )}
       <main tabIndex={-1} className="grow">
         <DatabaseContext.Provider value={session}>
-          <LibraryContent key={session ? `${session.id}:${session.readOnly}` : 'local'} tab={activeTab} setActiveTab={setActiveTab} />
+          <LibraryContent key={session?.id ?? 'local'} tab={activeTab} setActiveTab={setActiveTab} />
         </DatabaseContext.Provider>
       </main>
 

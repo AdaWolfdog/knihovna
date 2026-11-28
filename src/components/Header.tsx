@@ -6,14 +6,14 @@ import { ThemeSelect } from './ThemeSelect';
 
 interface HeaderProps {
   activeTab: 'scan' | 'structure' | 'books';
-  readOnly?: boolean;
+  account?: React.ReactNode;
   setActiveTab: (tab: 'scan' | 'structure' | 'books') => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   setActiveTab,
-  readOnly = false,
+  account,
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { language, setLanguage, t } = useLanguage();
@@ -21,7 +21,8 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header id="app-header" className="bg-chrome text-chrome-text shadow-md sticky top-0 z-30 transition-all">
-      <div className="max-w-6xl mx-auto px-4 py-3 relative">
+      <div className={`max-w-6xl mx-auto px-4 py-3 relative ${account ? 'pr-14' : ''}`}>
+        {account && <div className="absolute right-4 top-3 z-40">{account}</div>}
         <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
           {/* Top row: Brand + Language selector + mobile toggle in bottom-right */}
           <div className="flex min-w-0 items-center justify-between gap-2">
@@ -82,7 +83,6 @@ export const Header: React.FC<HeaderProps> = ({
           <div className={`${!isMobileMenuOpen ? 'hidden sm:block' : 'block'} w-full lg:w-auto`}>
             <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
               <nav className="flex bg-chrome-panel p-1 rounded-lg max-sm:wrap-anywhere">
-                {!readOnly && <>
                 <button
                   type="button"
                   onClick={() => {
@@ -114,7 +114,6 @@ export const Header: React.FC<HeaderProps> = ({
                   <LibraryIcon className="w-4 h-4" />
                   <span>{t('navStructure')}</span>
                 </button>
-                </>}
 
                 <button
                   type="button"

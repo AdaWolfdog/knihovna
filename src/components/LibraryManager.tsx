@@ -43,7 +43,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   onSelectShelfForScanning,
 }) => {
   const { language, t, translateDynamic } = useLanguage();
-  const { db, cloud } = useDatabase();
+  const { db, cloud, canEdit } = useDatabase();
   const isMobileLandscapeTable = useMobileLandscapeTable();
   const libraries = useLiveQuery(() => db.libraries.toArray(), []) || [];
   const rooms = useLiveQuery(() => db.rooms.toArray(), []) || [];
@@ -128,6 +128,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
 
 
   const selectedLibraryId = (libraries.find((library) => library.id === requestedLibraryId) ?? libraries[0])?.id ?? null;
+  const canEditSelection = canEdit(selectedLibraryId ?? undefined);
   const selectedLibraryColor = libraries.find((library) => library.id === selectedLibraryId)?.color || DEFAULT_LIBRARY_COLOR;
   const filteredRooms = rooms.filter((room) => room.libraryId === selectedLibraryId);
   const selectedRoomId = (filteredRooms.find((room) => room.id === requestedRoomId) ?? filteredRooms[0])?.id ?? null;
@@ -253,7 +254,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
 
     const byName = (left: { name: string }, right: { name: string }) => locationCollator.compare(left.name, right.name);
     return libraries.flatMap((library) => {
-      if (library.id === undefined) return [];
+      if (library.id === undefined || !canEdit(library.id)) return [];
       const roomOptions = roomsByLibrary.get(library.id) ?? [];
       const canMoveHere = location.kind === 'room' ? library.id !== location.item.libraryId : roomOptions.length > 0;
       return canMoveHere ? [{ id: library.id, name: library.name, rooms: roomOptions.sort(byName) }] : [];
@@ -444,7 +445,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
               sortLocations('libraries', libraries).map((lib) => {
                 const count = copyCount('libraries', lib.id);
                 const isSelected = selectedLibraryId === lib.id;
-                const isEditing = editingLibrary && editingLibrary.id === lib.id;
+                const editable = canEdit(lib.id);
+                const isEditing = editable && editingLibrary && editingLibrary.id === lib.id;
                 const libColor = lib.color || DEFAULT_LIBRARY_COLOR;
 
                 if (isEditing && editingLibrary.mode === 'color') {
@@ -523,7 +525,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                     }`}
                   >
                     <div className="flex items-center gap-2 truncate">
-                      <button
+                      {editable ? <button
                         type="button"
                         onClick={(event) => {
                           event.stopPropagation();
@@ -537,14 +539,17 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                           className="size-3.5 rounded-full border border-black/10"
                           style={{ backgroundColor: libColor }}
                         />
-                      </button>
+                      </button> : (
+                        <span className="mx-1 size-3.5 shrink-0 rounded-full border border-black/10"
+                          style={{ backgroundColor: libColor }} aria-hidden="true" />
+                      )}
                       <span className="truncate">{lib.name}</span>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
                         {formatBookCount(count)}
                       </span>
-                      <button
+                      {editable && <button
                         onClick={(e) => {
                           e.stopPropagation();
                           startLibraryEdit(lib, 'name');
@@ -553,7 +558,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                         title={t('editLibraryTooltip')}
                       >
                         <Edit3 className="w-3.5 h-3.5" />
-                      </button>
+                      </button>}
                       {!cloud && <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -581,7 +586,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
             </h3>
             <div className="flex shrink-0 items-center gap-1.5">
               {selectedLibraryId && renderLocationSort('rooms')}
-              {selectedLibraryId && (
+              {selectedLibraryId && canEditSelection && (
                 <button
                   onClick={() => setShowAddRoom(!showAddRoom)}
                   className="p-1.5 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-lg transition cursor-pointer"
@@ -593,7 +598,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
             </div>
           </div>
 
-          {showAddRoom && selectedLibraryId && (
+          {showAddRoom && selectedLibraryId && canEditSelection && (
             <form onSubmit={handleAddRoom} className="mb-3 space-y-2">
               <input
                 type="text"
@@ -634,7 +639,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
               sortLocations('rooms', filteredRooms).map((room) => {
                 const count = copyCount('rooms', room.id);
                 const isSelected = selectedRoomId === room.id;
-                const isEditing = editingRoomId === room.id;
+                const isEditing = canEditSelection && editingRoomId === room.id;
 
                 if (isEditing) {
                   return (
@@ -682,6 +687,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                       <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
                         {formatBookCount(count)}
                       </span>
+                      {canEditSelection && <>
                       <button
                         type="button"
                         onClick={(event) => {
@@ -715,6 +721,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
+                      </>}
                     </div>
                   </div>
                 );
@@ -732,7 +739,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
             </h3>
             <div className="flex shrink-0 items-center gap-1.5">
               {selectedRoomId && renderLocationSort('shelves')}
-              {selectedRoomId && (
+              {selectedRoomId && canEditSelection && (
                 <button
                   onClick={() => setShowAddShelf(!showAddShelf)}
                   className="p-1.5 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-lg transition cursor-pointer"
@@ -744,7 +751,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
             </div>
           </div>
 
-          {showAddShelf && selectedRoomId && (
+          {showAddShelf && selectedRoomId && canEditSelection && (
             <form onSubmit={handleAddShelf} className="mb-3 space-y-2">
               <input
                 type="text"
@@ -785,7 +792,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
               sortLocations('shelves', filteredShelves).map((shelf) => {
                 const count = copyCount('shelves', shelf.id);
                 const isActive = activeShelfId === shelf.id;
-                const isEditing = editingShelfId === shelf.id;
+                const isEditing = canEditSelection && editingShelfId === shelf.id;
 
                 if (isEditing) {
                   return (
@@ -851,7 +858,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                         <span>{formatBookCount(count)}</span>
                       </button>
 
-                      {isActive ? (
+                      {canEditSelection && (isActive ? (
                         <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
                           {t('activeBadge')}
                         </span>
@@ -863,8 +870,9 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                         >
                           {t('selectShelfForScanBtn')} <ChevronRight className="w-3 h-3" />
                         </button>
-                      )}
+                      ))}
 
+                      {canEditSelection && <>
                       <button
                         type="button"
                         onClick={(event) => {
@@ -895,6 +903,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
+                      </>}
                     </div>
                   </div>
                 );
@@ -936,7 +945,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
             )}
           </div>
 
-          {activeShelf && (
+          {activeShelf && canEdit(activeShelf.libraryId) && (
             <div className="flex items-center gap-2">
               <button
                 onClick={() => onSelectShelfForScanning(activeShelf.id!)}

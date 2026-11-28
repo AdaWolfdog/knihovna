@@ -83,38 +83,58 @@ async function removeRevision(revision: DocumentReference) {
   await deleteDocuments([...snapshot.docs.map((item) => item.ref), revision]);
 }
 
+interface ArchiveWrite {
+  id: string;
+  previous: string | null;
+  archive: LibraryArchive;
+}
+
+export async function saveArchives(uid: string, writes: ArchiveWrite[]) {
+  const pending = writes.map(({ id, previous, archive }) => {
+    const serialized = JSON.stringify(archive);
+    decodeArchive(serialized);
+    const parent = libraryDoc(id);
+    return { parent, revision: doc(revisions(id)), previous, archive, parts: splitArchive(serialized) };
+  });
+
+  try {
+    for (const { revision, parts } of pending) {
+      const begin = writeBatch(firestore);
+      begin.set(revision, { authorUid: uid, count: parts.length, sealed: false });
+      await begin.commit();
+      for (let start = 0; start < parts.length; start += groupSize) {
+        const batch = writeBatch(firestore);
+        parts.slice(start, start + groupSize).forEach((text, offset) => {
+          batch.set(doc(chunks(revision), String(start + offset)), { text });
+        });
+        await batch.commit();
+      }
+    }
+    await runTransaction(firestore, async (transaction) => {
+      const current = await Promise.all(pending.map(({ parent }) => transaction.get(parent)));
+      pending.forEach(({ parent, revision, previous, archive }, index) => {
+        const data = current[index].data();
+        if (!data || data.deleted || data.revision !== previous) throw new RevisionConflict();
+        transaction.update(revision, { sealed: true });
+        transaction.update(parent, { name: archive.library.name, revision: revision.id });
+      });
+    });
+  } catch (error) {
+    // A revision that became active cannot be deleted, even if its acknowledgment was lost.
+    for (const { revision } of pending) void removeRevision(revision).catch(() => undefined);
+    throw error;
+  }
+  for (const { parent, previous } of pending) {
+    if (previous) void removeRevision(doc(revisions(parent.id), previous)).catch(() => undefined);
+  }
+  return pending.map(({ revision }) => revision.id);
+}
+
 export async function saveArchive(
   id: string, uid: string, previous: string | null, archive: LibraryArchive,
 ): Promise<string> {
-  const parent = libraryDoc(id);
-  const revision = doc(revisions(id));
-  const serialized = JSON.stringify(archive);
-  decodeArchive(serialized);
-  const parts = splitArchive(serialized);
-  try {
-    const begin = writeBatch(firestore);
-    begin.set(revision, { authorUid: uid, count: parts.length, sealed: false });
-    await begin.commit();
-    for (let start = 0; start < parts.length; start += groupSize) {
-      const batch = writeBatch(firestore);
-      parts.slice(start, start + groupSize).forEach((text, offset) => {
-        batch.set(doc(chunks(revision), String(start + offset)), { text });
-      });
-      await batch.commit();
-    }
-    await runTransaction(firestore, async (transaction) => {
-      const current = (await transaction.get(parent)).data();
-      if (!current || current.deleted || current.revision !== previous) throw new RevisionConflict();
-      transaction.update(revision, { sealed: true });
-      transaction.update(parent, { name: archive.library.name, revision: revision.id });
-    });
-  } catch (error) {
-    // The rules prevent deleting any revision that became active even if its acknowledgment was lost.
-    void removeRevision(revision).catch(() => undefined);
-    throw error;
-  }
-  if (previous) void removeRevision(doc(revisions(id), previous)).catch(() => undefined);
-  return revision.id;
+  const [revision] = await saveArchives(uid, [{ id, previous, archive }]);
+  return revision;
 }
 
 export async function importArchive(uid: string, deviceId: string, archive: LibraryArchive) {

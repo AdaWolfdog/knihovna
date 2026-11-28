@@ -13,7 +13,7 @@ interface MoveBookDialogProps {
 
 export function MoveBookDialog({ book, libraries, rooms, shelves, onClose }: MoveBookDialogProps) {
   const { language, t } = useLanguage();
-  const { db } = useDatabase();
+  const { db, canEdit } = useDatabase();
   const collator = new Intl.Collator(language === 'emoji' ? 'cs' : language, { numeric: true });
   const byName = (left: { name: string }, right: { name: string }) => collator.compare(left.name, right.name);
   const shelvesByRoom = new Map<number, { id: number; libraryId: number; name: string }[]>();
@@ -37,7 +37,7 @@ export function MoveBookDialog({ book, libraries, rooms, shelves, onClose }: Mov
   }
 
   const destinations = libraries.flatMap(({ id, name }): MoveDestinationLibrary[] => {
-    if (id === undefined) return [];
+    if (id === undefined || !canEdit(id)) return [];
     const options = roomsByLibrary.get(id);
     return options ? [{ id, name, rooms: options.sort(byName) }] : [];
   }).sort(byName);

@@ -36,6 +36,8 @@ export const es: Record<TranslationKey, string> = {
   welcomeLocalWarning: "Los libros y otros datos se guardarán solo en este navegador. No estarán disponibles en otros dispositivos. Si borra los datos del sitio, podría perderlos.",
   welcomeBack: "Volver",
   cloudTitle: "Bibliotecas de la cuenta",
+  cloudManageLibrary: 'Gestionar biblioteca y acceso',
+  cloudChooseLibrary: 'Seleccionar biblioteca',
   cloudOwner: "Propietario",
   cloudEditor: "Editor",
   cloudReader: "Lector",

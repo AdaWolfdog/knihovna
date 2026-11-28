@@ -6,12 +6,12 @@ import {
   setDoc, terminate, updateDoc, where, query, writeBatch,
 } from 'firebase/firestore';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
-import { LibraryDatabase } from '../db/db';
+import { LibraryDatabase, moveBookToShelf } from '../db/db';
 import { app } from './auth';
 import {
-  changeMembership, deleteCloudLibrary, getCloudLibrary, importArchive, loadArchive, RevisionConflict, saveArchive,
+  changeMembership, deleteCloudLibrary, getCloudLibrary, importArchive, loadArchive, RevisionConflict, saveArchive, saveArchives,
 } from './cloudLibrary';
-import { openCloudSession, type CloudSession } from './cloudSession';
+import { createCloudWorkspace } from './cloudWorkspace';
 import { decodeArchive, readLibraryArchive, splitArchive, type LibraryArchive } from './libraryArchive';
 
 vi.mock('./auth', async () => {
@@ -125,18 +125,44 @@ describe.runIf(Boolean(host))('Firestore rules and cloud migration', () => {
       .rejects.toMatchObject(forbidden);
     await expect(updateDoc(reference(editor), { revision: 'editor-draft' })).rejects.toMatchObject(forbidden);
 
-    let session: CloudSession | undefined;
+    const secondId = await importArchive('owner', 'second-device', {
+      ...source, library: { ...source.library, name: 'Druhá čítárna' }, books: [],
+    });
+    const second = await getCloudLibrary(secondId);
+    const workspace = createCloudWorkspace('owner', () => {}, () => {});
     try {
-      session = await openCloudSession(first, 'owner', 'owner', () => {}, () => {}, () => {});
-      await session.db.books.update(4, { quantity: 9 });
+      workspace.setLibraries([{ library: first, role: 'owner' }, { library: second, role: 'reader' }]);
+      await vi.waitFor(async () => expect(await workspace.db.libraries.count()).toBe(2), { timeout: 8000 });
+      const [book] = await workspace.db.books.toArray();
+      const shelves = await workspace.db.shelves.toArray();
+      const target = shelves.find((shelf) => shelf.libraryId !== book.libraryId)!;
+      expect(target.id).not.toBe(book.shelfId);
+      await expect(workspace.db.shelves.update(target.id!, { name: 'Forbidden' })).rejects.toThrow('read-only');
+      workspace.setLibraries([{ library: first, role: 'owner' }, { library: second, role: 'owner' }]);
+      await moveBookToShelf(book.id!, book.shelfId, {
+        libraryId: target.libraryId, roomId: target.roomId, shelfId: target.id!,
+      }, 3, workspace.db);
       await vi.waitFor(async () => {
         expect((await getCloudLibrary(id)).revision).not.toBe(first.revision);
-        expect(session?.hasChanges()).toBe(false);
+        expect((await getCloudLibrary(secondId)).revision).not.toBe(second.revision);
+        expect(workspace.hasChanges()).toBe(false);
       }, { timeout: 8000 });
-      expect((await loadArchive(await getCloudLibrary(id))).books[0].quantity).toBe(9);
+      expect((await loadArchive(await getCloudLibrary(id))).books[0].quantity).toBe(5);
+      expect((await loadArchive(await getCloudLibrary(secondId))).books[0].quantity).toBe(3);
+      expect((await loadArchive(await getCloudLibrary(secondId))).books[0].shelfId).toBe(source.shelves[0].id);
+
+      workspace.setLibraries([{ library: first, role: 'owner' }]);
+      await vi.waitFor(async () => expect(await workspace.db.libraries.count()).toBe(1));
+      expect(await workspace.db.books.count()).toBe(1);
     } finally {
-      session?.close();
+      workspace.close();
     }
+    const currentSecond = await getCloudLibrary(secondId);
+    await expect(saveArchives('owner', [
+      { id: secondId, previous: currentSecond.revision, archive: source },
+      { id, previous: first.revision, archive: source },
+    ])).rejects.toThrow(RevisionConflict);
+    expect((await getCloudLibrary(secondId)).revision).toBe(currentSecond.revision);
     await expect(saveArchive(id, 'owner', first.revision, source)).rejects.toThrow(RevisionConflict);
     const publish = writeBatch(editor);
     publish.update(draft, { sealed: true });
@@ -149,6 +175,7 @@ describe.runIf(Boolean(host))('Firestore rules and cloud migration', () => {
     })).rejects.toMatchObject(forbidden);
     await changeMembership(id, 'reader@example.com', null);
     await expect(getDocFromServer(reference(reader))).rejects.toMatchObject(forbidden);
+    await deleteCloudLibrary(await getCloudLibrary(secondId));
     await deleteCloudLibrary(await getCloudLibrary(id));
     await expect(getDocFromServer(reference(editor))).rejects.toMatchObject(forbidden);
     expect((await getDocsFromServer(collection(reference(owner), 'revisions'))).size).toBe(0);

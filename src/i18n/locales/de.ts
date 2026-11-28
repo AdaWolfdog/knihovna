@@ -36,6 +36,8 @@ export const de: Record<TranslationKey, string> = {
   welcomeLocalWarning: "Bücher und andere Daten werden nur in diesem Browser gespeichert. Auf anderen Geräten sind sie nicht verfügbar. Wenn Sie die Website-Daten löschen, können diese Daten verloren gehen.",
   welcomeBack: "Zurück",
   cloudTitle: "Bibliotheken im Konto",
+  cloudManageLibrary: 'Bibliothek und Freigaben verwalten',
+  cloudChooseLibrary: 'Bibliothek auswählen',
   cloudOwner: "Eigentümer",
   cloudEditor: "Bearbeiter",
   cloudReader: "Leser",

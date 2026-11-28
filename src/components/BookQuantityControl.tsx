@@ -10,7 +10,7 @@ interface BookQuantityControlProps {
 const buttonClassName = 'w-5 h-5 flex items-center justify-center bg-white hover:bg-indigo-100 text-indigo-700 font-bold rounded text-xs shadow-xs transition cursor-pointer';
 
 export function BookQuantityControl({ book, compact }: BookQuantityControlProps) {
-  const { db, readOnly } = useDatabase();
+  const { db, canEdit } = useDatabase();
   const { t } = useLanguage();
   const layout = compact
     ? `hidden gap-1 p-0.5 ${compact === 'portrait' ? 'mobile-portrait-only' : 'mobile-landscape-quantity'}`
@@ -28,13 +28,13 @@ export function BookQuantityControl({ book, compact }: BookQuantityControlProps)
 
   return (
     <div className={`${layout} items-center bg-indigo-50 border border-indigo-200 rounded-lg`}>
-      {!readOnly && <button type="button" onClick={() => changeQuantity(-1)} className={buttonClassName} title={t('decreaseQtyTooltip')}>
+      {canEdit(book.libraryId) && <button type="button" onClick={() => changeQuantity(-1)} className={buttonClassName} title={t('decreaseQtyTooltip')}>
         -
       </button>}
       <span className={`font-extrabold text-indigo-900 px-1 whitespace-nowrap ${compact ? 'text-xs' : 'text-sm'}`}>
         {book.quantity || 1} {t('piecesSuffix')}
       </span>
-      {!readOnly && <button type="button" onClick={() => changeQuantity(1)} className={buttonClassName} title={t('increaseQtyTooltip')}>
+      {canEdit(book.libraryId) && <button type="button" onClick={() => changeQuantity(1)} className={buttonClassName} title={t('increaseQtyTooltip')}>
         +
       </button>}
     </div>

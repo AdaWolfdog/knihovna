@@ -4,11 +4,17 @@ import { db, type LibraryDatabase } from './db';
 export interface DatabaseScope {
   db: LibraryDatabase;
   cloud: boolean;
-  readOnly: boolean;
+  canEdit: (libraryId?: number) => boolean;
 }
 
 export const DatabaseContext = createContext<DatabaseScope | null>(null);
 
+const alwaysEditable = () => true;
+
 export function useDatabase() {
-  return useContext(DatabaseContext) ?? { db, cloud: false, readOnly: false };
+  const scope = useContext(DatabaseContext);
+  return {
+    db: scope?.db ?? db, cloud: scope?.cloud ?? false,
+    canEdit: scope?.canEdit ?? alwaysEditable,
+  };
 }

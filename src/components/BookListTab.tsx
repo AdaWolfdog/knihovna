@@ -20,7 +20,7 @@ import { useLanguage } from '../i18n';
 
 export const BookListTab: React.FC = () => {
   const { t, translateDynamic } = useLanguage();
-  const { db, readOnly } = useDatabase();
+  const { db, canEdit } = useDatabase();
   const isMobileLandscapeTable = useMobileLandscapeTable();
   const books = useLiveQuery(() => db.books.toArray(), []) || [];
   const libraries = useLiveQuery(() => db.libraries.toArray(), []) || [];
@@ -126,7 +126,7 @@ export const BookListTab: React.FC = () => {
     return shelves;
   }, [shelves, selectedLibraryFilter, selectedRoomFilter]);
 
-  const renderBookActions = (book: Book) => readOnly ? null : (
+  const renderBookActions = (book: Book) => !canEdit(book.libraryId) ? null : (
     <BookActions
       book={book}
       onMove={book.id === undefined ? undefined : () => setMovingBook(book)}

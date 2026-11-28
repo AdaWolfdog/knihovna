@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { db } from '../db/db';
 import { useLanguage, type TranslationKey } from '../i18n';
@@ -6,9 +6,9 @@ import { refreshVerification, sendVerification } from '../firebase/auth';
 import {
   changeMembership, createCloudLibrary, deleteCloudLibrary, getCloudLibrary, importArchive,
   normalizeEmail, watchMembers, watchOwnedLibraries, watchShares,
-  type CloudLibrary, type LibraryRole, type Membership, type ShareRole,
+  type CloudLibrary, type Membership, type ShareRole,
 } from '../firebase/cloudLibrary';
-import { openCloudSession, type CloudSession, type SyncStatus } from '../firebase/cloudSession';
+import { createCloudWorkspace, type SyncStatus, type CloudSession, type WorkspaceLibrary } from '../firebase/cloudWorkspace';
 import { readLibraryArchive } from '../firebase/libraryArchive';
 
 const deviceKey = 'knihovnik_cloud_import_device';
@@ -23,23 +23,20 @@ function getDeviceId() {
   return id;
 }
 
-interface LibraryChoice { library: CloudLibrary; role: LibraryRole }
-
 interface CloudLibraryPanelProps {
   user: User;
   onSessionChange: (session: CloudSession | null) => void;
-  onSessionName: (name: string) => void;
   onSyncStatus: (status: SyncStatus) => void;
   setSignOutGuard: (guard: () => boolean) => void;
 }
 
-export function CloudLibraryPanel({ user, onSessionChange, onSessionName, onSyncStatus, setSignOutGuard }: CloudLibraryPanelProps) {
+export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSignOutGuard }: CloudLibraryPanelProps) {
   const { t } = useLanguage();
   const [owned, setOwned] = useState<CloudLibrary[]>();
-  const [shared, setShared] = useState<LibraryChoice[]>([]);
+  const [shared, setShared] = useState<WorkspaceLibrary[]>([]);
   const [verified, setVerified] = useState(user.emailVerified);
   const [selection, setSelection] = useState('');
-  const [active, setActive] = useState<CloudLibrary>();
+  const [source, setSource] = useState<'auto' | 'account' | 'local'>('auto');
   const [sync, setSync] = useState<SyncStatus>('ready');
   const [members, setMembers] = useState<Membership[]>([]);
   const [pending, setPending] = useState(false);
@@ -47,15 +44,14 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, onSync
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<ShareRole>('reader');
   const [name, setName] = useState('');
-  const sessionRef = useRef<CloudSession>(null);
-  const autoOpen = useRef(true);
-  const choices: LibraryChoice[] = [
+  const sessionRef = useRef<ReturnType<typeof createCloudWorkspace>>(null);
+  const choices = useMemo(() => [
     ...(owned?.map((library) => ({ library, role: 'owner' as const })) ?? []),
     ...shared,
-  ];
-  const choice = choices.find((item) => item.library.id === selection);
-  const selectedRole = choice?.role;
-  const canManage = active?.id === selection && selectedRole === 'owner';
+  ], [owned, shared]);
+  const showCloud = source === 'account' || (source === 'auto' && choices.length > 0);
+  const active = owned?.find((library) => library.id === selection);
+  const canManage = active !== undefined;
   const ownEmail = normalizeEmail(user.email ?? '');
   const error = () => setMessage('cloudUnavailable');
 
@@ -84,67 +80,29 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, onSync
     return () => { version++; stop(); };
   }, [verified, ownEmail]);
 
-  const firstLibrary = owned?.[0]?.id ?? (owned ? shared[0]?.library.id : undefined);
   useEffect(() => {
-    if (autoOpen.current && firstLibrary) {
-      autoOpen.current = false;
-      setSelection(firstLibrary);
-    }
-  }, [firstLibrary]);
-
-  useEffect(() => {
-    if (!selection || !selectedRole) return;
-    let current = true;
-    onSyncStatus('ready');
-    async function open() {
-      try {
-        const library = await getCloudLibrary(selection);
-        const session = await openCloudSession(library, selectedRole!, user.uid,
-          (status) => {
-            if (current) {
-              setSync(status);
-              onSyncStatus(status);
-            }
-          },
-          () => {
-            if (!current) return;
-            onSessionChange(null);
-            setActive(undefined);
-            setSelection('');
-            setMessage('cloudUnavailable');
-          },
-          (updated) => {
-            if (current) {
-              setActive(updated);
-              onSessionName(updated.name);
-            }
-          },
-        );
-        if (!current) {
-          session.close();
-          return;
-        }
-        setSync('ready');
-        sessionRef.current = session;
-        onSessionChange(session);
-        setActive(library);
-        onSessionName(library.name);
-      } catch {
-        if (current) {
-          setSelection('');
-          setMessage('cloudUnavailable');
-        }
-      }
-    }
-    void open();
+    if (!showCloud) return;
+    const session = createCloudWorkspace(user.uid, (status) => {
+      setSync(status);
+      onSyncStatus(status);
+    }, () => setMessage('cloudUnavailable'));
+    sessionRef.current = session;
+    onSessionChange(session);
     return () => {
-      current = false;
-      sessionRef.current?.close();
+      session.close();
       sessionRef.current = null;
       onSessionChange(null);
-      onSessionName('');
+      onSyncStatus('ready');
     };
-  }, [selection, selectedRole, user.uid, onSessionChange, onSessionName, onSyncStatus]);
+  }, [showCloud, user.uid, onSessionChange, onSyncStatus]);
+
+  useEffect(() => {
+    const session = sessionRef.current;
+    if (!session) return;
+    session.setLibraries(choices);
+    // Roles can change without any of the visible records changing.
+    onSessionChange({ ...session });
+  }, [choices, showCloud, onSessionChange]);
 
   useEffect(() => {
     if (!canManage) return;
@@ -173,15 +131,6 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, onSync
     if (!sessionRef.current?.hasChanges() && !pending) return true;
     setMessage('cloudUnsaved');
     return false;
-  }
-
-  function select(id: string) {
-    if (!maySwitch()) return;
-    autoOpen.current = false;
-    setSelection(id);
-    setActive(undefined);
-    setMembers([]);
-    setMessage(undefined);
   }
 
   async function perform(operation: () => Promise<void>) {
@@ -213,9 +162,8 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, onSync
     if (!name.trim() || !maySwitch()) return;
     void perform(async () => {
       const id = await createCloudLibrary(user.uid, name.trim());
-      autoOpen.current = false;
+      setSource('account');
       setSelection(id);
-      setActive(undefined);
       setMembers([]);
       setName('');
       setMessage('cloudCreated');
@@ -241,18 +189,14 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, onSync
     <section aria-label={t('cloudTitle')} className="grid gap-3 border-t border-slate-200 pt-3">
       <label className="grid gap-1">
         {t('cloudTitle')}
-        <select className={control} value={choice ? selection : ''} onChange={(event) => select(event.target.value)} disabled={pending}>
-          <option value="">{t('cloudLocal')}</option>
-          {choices.map(({ library, role: optionRole }) => (
-            <option key={library.id} value={library.id}>
-              {active?.id === library.id ? active.name : library.name} ({t(optionRole === 'owner' ? 'cloudOwner' : optionRole === 'editor' ? 'cloudEditor' : 'cloudReader')})
-            </option>
-          ))}
+        <select className={control} value={showCloud ? 'account' : 'local'} onChange={(event) => {
+          if (maySwitch()) setSource(event.target.value === 'account' ? 'account' : 'local');
+        }} disabled={pending || !owned}>
+          <option value="account">{t('cloudTitle')}</option>
+          <option value="local">{t('cloudLocal')}</option>
         </select>
       </label>
-      {active?.id !== selection && choice && <p role="status">{t('cloudLoading')}</p>}
-      {active?.id === selection && <p className="text-sm" role="status">{t(sync === 'ready' ? 'cloudOnline' : sync === 'saving' ? 'cloudSaving' : sync === 'conflict' ? 'cloudConflict' : 'cloudSyncFailed')}</p>}
-      {active?.id === selection && (sync === 'failed' || sync === 'conflict') && (
+      {showCloud && (sync === 'failed' || sync === 'conflict') && (
         <div className="flex flex-wrap gap-2">
           {sync !== 'conflict' && <button className={control} type="button" onClick={() => sessionRef.current?.retry()}>{t('retryBtn')}</button>}
           <button className={control} type="button" onClick={() => {
@@ -281,6 +225,18 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, onSync
             if (!confirmed) setMessage('cloudVerifyPrompt');
           })}>{t('cloudRefreshVerification')}</button>
         </div>
+      )}
+      {Boolean(owned?.length) && (
+        <label className="grid gap-1">
+          {t('cloudManageLibrary')}
+          <select className={control} value={active?.id ?? ''} disabled={pending} onChange={(event) => {
+            setSelection(event.target.value);
+            setMembers([]);
+          }}>
+            <option value="">{t('cloudChooseLibrary')}</option>
+            {owned?.map((library) => <option key={library.id} value={library.id}>{library.name}</option>)}
+          </select>
+        </label>
       )}
       {canManage && (
         <>
@@ -315,7 +271,7 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, onSync
               if (!maySwitch() || !confirm(t('confirmDeleteLibrary'))) return;
               void perform(async () => {
                 setSelection('');
-                await deleteCloudLibrary(active!);
+                await deleteCloudLibrary(active);
                 setMessage('cloudDeleted');
               });
             }}>{t('cloudDelete')}</button>

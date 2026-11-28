@@ -14,7 +14,7 @@ interface BookCoverImageProps {
 }
 
 export function BookCoverImage({ src, isbn, bookId, alt, className, loading, fallback }: BookCoverImageProps) {
-  const { db, readOnly } = useDatabase();
+  const { db, canEdit } = useDatabase();
   const [failedSrc, setFailedSrc] = useState<string>();
   const [found, setFound] = useState<{ key: string; url?: string }>();
   const savedUrl = src?.trim() || undefined;
@@ -28,19 +28,19 @@ export function BookCoverImage({ src, isbn, bookId, alt, className, loading, fal
     void resolveBackgroundBookCover(isbn, savedUrl).then((url) => {
       if (!url) return;
       if (mounted) setFound({ key: lookupKey, url });
-      if (!mounted || readOnly || bookId === undefined) return;
+      if (!mounted || bookId === undefined) return;
 
       // A user may edit the book or add a cover while the image is loading.
       return db.transaction('rw', db.books, async () => {
         const current = await db.books.get(bookId);
-        if (!current || toIsbn13(current.isbn) !== toIsbn13(isbn)) return;
+        if (!current || !canEdit(current.libraryId) || toIsbn13(current.isbn) !== toIsbn13(isbn)) return;
         if ((current.coverUrl?.trim() || undefined) !== savedUrl) return;
         await db.books.update(bookId, { coverUrl: url });
       });
     }).catch((error: unknown) => console.warn('Could not save the background book cover', error));
 
     return () => { mounted = false; };
-  }, [bookId, db, isbn, lookupKey, needsCover, readOnly, savedUrl]);
+  }, [bookId, canEdit, db, isbn, lookupKey, needsCover, savedUrl]);
 
   const displayUrl = needsCover ? (found?.key === lookupKey ? found.url : undefined) : savedUrl;
   if (!displayUrl) return fallback;

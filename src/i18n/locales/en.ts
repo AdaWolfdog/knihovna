@@ -36,6 +36,8 @@ export const en: Record<TranslationKey, string> = {
   welcomeLocalWarning: "Books and other data will be stored in this browser only. They won’t appear on other devices. Clearing site data may erase them.",
   welcomeBack: "Back",
   cloudTitle: "Account libraries",
+  cloudManageLibrary: 'Manage library and sharing',
+  cloudChooseLibrary: 'Choose a library',
   cloudOwner: "Owner",
   cloudEditor: "Editor",
   cloudReader: "Reader",

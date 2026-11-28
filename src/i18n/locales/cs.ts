@@ -34,6 +34,8 @@ export const cs = {
   welcomeLocalWarning: "Knihy a další údaje se budou ukládat jen v tomto prohlížeči. Na jiném zařízení je neuvidíte. Pokud smažete data webu, můžete o ně přijít.",
   welcomeBack: "Zpět",
   cloudTitle: "Knihovny v účtu",
+  cloudManageLibrary: 'Sdílení a správa knihovny',
+  cloudChooseLibrary: 'Vyberte knihovnu',
   cloudOwner: "Vlastník",
   cloudEditor: "Editor",
   cloudReader: "Čtenář",
