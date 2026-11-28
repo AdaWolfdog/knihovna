@@ -88,7 +88,9 @@ export async function saveArchive(
 ): Promise<string> {
   const parent = libraryDoc(id);
   const revision = doc(revisions(id));
-  const parts = splitArchive(JSON.stringify(archive));
+  const serialized = JSON.stringify(archive);
+  decodeArchive(serialized);
+  const parts = splitArchive(serialized);
   try {
     const begin = writeBatch(firestore);
     begin.set(revision, { authorUid: uid, count: parts.length, sealed: false });

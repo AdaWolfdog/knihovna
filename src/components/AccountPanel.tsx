@@ -1,17 +1,21 @@
-import { CloudLibraryPanel } from './CloudLibraryPanel';
-import type { CloudSession } from '../firebase/cloudSession';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import type { CloudSession, SyncStatus } from '../firebase/cloudSession';
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { useLanguage, type TranslationKey } from '../i18n';
 import { logIn, logOut, registerAccount, resetPassword, watchAccount } from '../firebase/auth';
 
+const CloudLibraryPanel = lazy(() => import('./CloudLibraryPanel')
+  .then(({ CloudLibraryPanel }) => ({ default: CloudLibraryPanel })));
+
 interface AccountPanelProps {
   onSessionChange: (session: CloudSession | null) => void;
   onSessionName: (name: string) => void;
+  onSyncStatus: (status: SyncStatus) => void;
 }
 
-export function AccountPanel({ onSessionChange, onSessionName }: AccountPanelProps) {
-  const beforeSignOut = useRef(() => true);
+export function AccountPanel({ onSessionChange, onSessionName, onSyncStatus }: AccountPanelProps) {
+  const beforeSignOut = useRef<() => boolean>(() => true);
+  const setSignOutGuard = useCallback((guard: () => boolean) => { beforeSignOut.current = guard; }, []);
   const { t } = useLanguage();
   const [user, setUser] = useState<User | null | undefined>();
   const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
@@ -84,8 +88,10 @@ export function AccountPanel({ onSessionChange, onSessionName }: AccountPanelPro
             <button className={actionClass} type="button" disabled={pending} onClick={() => void disconnect()}>
               {t('accountLogout')}
             </button>
-            <CloudLibraryPanel key={user.uid} user={user} onSessionChange={onSessionChange} onSessionName={onSessionName}
-              beforeSignOut={beforeSignOut} />
+            <Suspense fallback={null}>
+              <CloudLibraryPanel key={user.uid} user={user} onSessionChange={onSessionChange}
+                onSessionName={onSessionName} onSyncStatus={onSyncStatus} setSignOutGuard={setSignOutGuard} />
+            </Suspense>
           </>
         ) : (
           <form className="grid gap-3" onSubmit={submit}>

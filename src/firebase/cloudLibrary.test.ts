@@ -1,8 +1,9 @@
+/// <reference types="node" />
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   collection, connectFirestoreEmulator, doc, getDocFromServer, getDocsFromServer, getFirestore,
-  setDoc, terminate, updateDoc, where, query,
+  setDoc, terminate, updateDoc, where, query, writeBatch,
 } from 'firebase/firestore';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { LibraryDatabase } from '../db/db';
@@ -137,6 +138,11 @@ describe.runIf(Boolean(host))('Firestore rules and cloud migration', () => {
       session?.close();
     }
     await expect(saveArchive(id, 'owner', first.revision, source)).rejects.toThrow(RevisionConflict);
+    const publish = writeBatch(editor);
+    publish.update(draft, { sealed: true });
+    publish.update(reference(editor), { revision: draft.id });
+    await publish.commit();
+    expect((await loadArchive(await getCloudLibrary(id))).books).toEqual([]);
     await changeMembership(id, 'editor@example.com', 'reader');
     await expect(setDoc(doc(reference(editor), 'revisions', 'new-draft'), {
       authorUid: 'editor', count: 1, sealed: false,

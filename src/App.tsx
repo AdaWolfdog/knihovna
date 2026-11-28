@@ -1,5 +1,5 @@
 import { DatabaseContext, useDatabase } from './db/DatabaseContext';
-import type { CloudSession } from './firebase/cloudSession';
+import type { CloudSession, SyncStatus } from './firebase/cloudSession';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './db/db';
@@ -54,6 +54,7 @@ function AppContent() {
   const [activeTab, setActiveTabState] = useState(readActiveTab);
   const [session, setSession] = useState<CloudSession | null>(null);
   const [sessionName, setSessionName] = useState('');
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('ready');
   const { t } = useLanguage();
 
   useEffect(() => {
@@ -81,12 +82,17 @@ function AppContent() {
   return (
     <div className="min-h-screen supports-[height:100dvh]:min-h-dvh bg-slate-100 flex flex-col app-font">
       <Header activeTab={session?.readOnly ? 'books' : activeTab} setActiveTab={setActiveTab} readOnly={session?.readOnly} />
-      <Suspense fallback={null}><AccountPanel onSessionChange={setSession} onSessionName={setSessionName} /></Suspense>
+      <Suspense fallback={null}><AccountPanel onSessionChange={setSession} onSessionName={setSessionName} onSyncStatus={setSyncStatus} /></Suspense>
 
       {session && (
         <div className="mx-auto w-full max-w-6xl px-4 pt-3 text-sm text-slate-700 wrap-anywhere">
           {t('cloudViewing', { name: sessionName })}
           {session.readOnly && ` · ${t('cloudReader')}`}
+          {syncStatus !== 'ready' && (
+            <p role={syncStatus === 'saving' ? 'status' : 'alert'} className="mt-1">
+              {t(syncStatus === 'saving' ? 'cloudSaving' : syncStatus === 'conflict' ? 'cloudConflict' : 'cloudSyncFailed')}
+            </p>
+          )}
         </div>
       )}
       <main tabIndex={-1} className="grow">

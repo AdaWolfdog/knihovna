@@ -29,10 +29,11 @@ interface CloudLibraryPanelProps {
   user: User;
   onSessionChange: (session: CloudSession | null) => void;
   onSessionName: (name: string) => void;
-  beforeSignOut: { current: () => boolean };
+  onSyncStatus: (status: SyncStatus) => void;
+  setSignOutGuard: (guard: () => boolean) => void;
 }
 
-export function CloudLibraryPanel({ user, onSessionChange, onSessionName, beforeSignOut }: CloudLibraryPanelProps) {
+export function CloudLibraryPanel({ user, onSessionChange, onSessionName, onSyncStatus, setSignOutGuard }: CloudLibraryPanelProps) {
   const { t } = useLanguage();
   const [owned, setOwned] = useState<CloudLibrary[]>();
   const [shared, setShared] = useState<LibraryChoice[]>([]);
@@ -94,13 +95,17 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, before
   useEffect(() => {
     if (!selection || !selectedRole) return;
     let current = true;
-    setSync('ready');
-    setActive(undefined);
+    onSyncStatus('ready');
     async function open() {
       try {
         const library = await getCloudLibrary(selection);
         const session = await openCloudSession(library, selectedRole!, user.uid,
-          (status) => { if (current) setSync(status); },
+          (status) => {
+            if (current) {
+              setSync(status);
+              onSyncStatus(status);
+            }
+          },
           () => {
             if (!current) return;
             onSessionChange(null);
@@ -119,6 +124,7 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, before
           session.close();
           return;
         }
+        setSync('ready');
         sessionRef.current = session;
         onSessionChange(session);
         setActive(library);
@@ -138,7 +144,7 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, before
       onSessionChange(null);
       onSessionName('');
     };
-  }, [selection, selectedRole, user.uid, onSessionChange, onSessionName]);
+  }, [selection, selectedRole, user.uid, onSessionChange, onSessionName, onSyncStatus]);
 
   useEffect(() => {
     if (!canManage) return;
@@ -151,23 +157,30 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, before
       event.preventDefault();
       event.returnValue = true;
     }
-    function allowSignOut() {
+    setSignOutGuard(() => {
       if (!sessionRef.current?.hasChanges() && !pending) return true;
       setMessage('cloudUnsaved');
       return false;
-    }
-    beforeSignOut.current = allowSignOut;
+    });
     window.addEventListener('beforeunload', unload);
     return () => {
       window.removeEventListener('beforeunload', unload);
-      beforeSignOut.current = () => true;
+      setSignOutGuard(() => true);
     };
-  }, [beforeSignOut, pending]);
+  }, [setSignOutGuard, pending]);
+
+  function maySwitch() {
+    if (!sessionRef.current?.hasChanges() && !pending) return true;
+    setMessage('cloudUnsaved');
+    return false;
+  }
 
   function select(id: string) {
-    if (!beforeSignOut.current()) return;
+    if (!maySwitch()) return;
     autoOpen.current = false;
     setSelection(id);
+    setActive(undefined);
+    setMembers([]);
     setMessage(undefined);
   }
 
@@ -184,7 +197,7 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, before
   }
 
   function transfer() {
-    if (!beforeSignOut.current() || !confirm(t('cloudImportConfirm', { email: user.email ?? '' }))) return;
+    if (!maySwitch() || !confirm(t('cloudImportConfirm', { email: user.email ?? '' }))) return;
     void perform(async () => {
       const device = getDeviceId();
       const local = await db.libraries.toArray();
@@ -197,9 +210,13 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, before
 
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!name.trim() || !beforeSignOut.current()) return;
+    if (!name.trim() || !maySwitch()) return;
     void perform(async () => {
-      await createCloudLibrary(user.uid, name.trim());
+      const id = await createCloudLibrary(user.uid, name.trim());
+      autoOpen.current = false;
+      setSelection(id);
+      setActive(undefined);
+      setMembers([]);
       setName('');
       setMessage('cloudCreated');
     });
@@ -228,14 +245,14 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, before
           <option value="">{t('cloudLocal')}</option>
           {choices.map(({ library, role: optionRole }) => (
             <option key={library.id} value={library.id}>
-              {library.name} ({t(optionRole === 'owner' ? 'cloudOwner' : optionRole === 'editor' ? 'cloudEditor' : 'cloudReader')})
+              {active?.id === library.id ? active.name : library.name} ({t(optionRole === 'owner' ? 'cloudOwner' : optionRole === 'editor' ? 'cloudEditor' : 'cloudReader')})
             </option>
           ))}
         </select>
       </label>
-      {!active && choice && <p role="status">{t('cloudLoading')}</p>}
-      {active && <p className="text-sm" role="status">{t(sync === 'ready' ? 'cloudOnline' : sync === 'saving' ? 'cloudSaving' : sync === 'conflict' ? 'cloudConflict' : 'cloudSyncFailed')}</p>}
-      {active && (sync === 'failed' || sync === 'conflict') && (
+      {active?.id !== selection && choice && <p role="status">{t('cloudLoading')}</p>}
+      {active?.id === selection && <p className="text-sm" role="status">{t(sync === 'ready' ? 'cloudOnline' : sync === 'saving' ? 'cloudSaving' : sync === 'conflict' ? 'cloudConflict' : 'cloudSyncFailed')}</p>}
+      {active?.id === selection && (sync === 'failed' || sync === 'conflict') && (
         <div className="flex flex-wrap gap-2">
           {sync !== 'conflict' && <button className={control} type="button" onClick={() => sessionRef.current?.retry()}>{t('retryBtn')}</button>}
           <button className={control} type="button" onClick={() => {
@@ -295,7 +312,7 @@ export function CloudLibraryPanel({ user, onSessionChange, onSessionName, before
           </ul>
           <button className="rounded-lg border border-danger px-3 py-2 text-danger" type="button" disabled={pending}
             onClick={() => {
-              if (!beforeSignOut.current() || !confirm(t('confirmDeleteLibrary'))) return;
+              if (!maySwitch() || !confirm(t('confirmDeleteLibrary'))) return;
               void perform(async () => {
                 setSelection('');
                 await deleteCloudLibrary(active!);
