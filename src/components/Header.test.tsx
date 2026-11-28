@@ -145,46 +145,14 @@ describe('Header component', () => {
     expect(document.documentElement.dataset.font).toBe('default');
   });
 
-  it('toggles collapsible menu on mobile and auto-collapses on tab change', async () => {
+  it('shows the three navigation choices directly and switches tabs', async () => {
     const setActiveTab = vi.fn();
-    await act(async () => {
-      root.render(
-        <LanguageProvider>
-          <Header
-            activeTab="scan"
-            setActiveTab={setActiveTab}
-          />
-        </LanguageProvider>
-      );
-    });
+    await act(async () => root.render(<Header activeTab="scan" setActiveTab={setActiveTab} />));
 
-    // Expand button is present
-    const expandBtn = container.querySelector('button[aria-label="Rozbalit menu"]') as HTMLButtonElement;
-    expect(expandBtn).not.toBeNull();
-
-    // Click expand button
-    await act(async () => {
-      expandBtn.click();
-    });
-
-    // Collapse button should now be present
-    const collapseBtn = container.querySelector('button[aria-label="Sbalit menu"]') as HTMLButtonElement;
-    expect(collapseBtn).not.toBeNull();
-
-    // Find and click the structure tab
-    const structureTab = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Moje knihovna')
-    );
-    expect(structureTab).toBeDefined();
-
-    await act(async () => {
-      structureTab?.click();
-    });
-
+    const buttons = container.querySelectorAll('nav button');
+    expect(buttons).toHaveLength(3);
+    expect(buttons[0].getAttribute('aria-current')).toBe('page');
+    await act(async () => buttons[1].click());
     expect(setActiveTab).toHaveBeenCalledWith('structure');
-
-    // Menu auto-collapses after selecting a tab
-    const expandBtnAfter = container.querySelector('button[aria-label="Rozbalit menu"]') as HTMLButtonElement;
-    expect(expandBtnAfter).not.toBeNull();
   });
 });

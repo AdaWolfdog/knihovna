@@ -82,7 +82,7 @@ function AppContent({ user }: { user: User | null | undefined }) {
   };
 
   return (
-    <div className="min-h-screen supports-[height:100dvh]:min-h-dvh bg-slate-100 flex flex-col app-font">
+    <div className="app-shell min-h-screen supports-[height:100dvh]:min-h-dvh bg-slate-100 flex flex-col app-font">
       <Header activeTab={activeTab} setActiveTab={setActiveTab} account={
         <Suspense fallback={null}>
           <AccountPanel user={user} onSessionChange={setSession} onSyncStatus={setSyncStatus} />

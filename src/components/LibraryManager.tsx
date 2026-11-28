@@ -85,6 +85,11 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
     const suffix = plural === 'one' ? 'booksCountOne' : plural === 'few' ? 'booksCountFew' : 'booksCountSuffix';
     return `${count} ${t(suffix)}`;
   };
+  const formatTitleCount = (count: number) => {
+    const plural = bookCountRules.select(count);
+    const suffix = plural === 'one' ? 'titlesCountOne' : plural === 'few' ? 'titlesCountFew' : 'titlesCountSuffix';
+    return `${count} ${t(suffix)}`;
+  };
   const copyCounts = useMemo(() => {
     const counts = { libraries: new Map<number, number>(), rooms: new Map<number, number>(), shelves: new Map<number, number>() };
     for (const book of books) {
@@ -940,7 +945,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                 <span>{activeShelfRoom?.name || '?'}</span>
                 <span>&rarr;</span>
                 <span className="font-medium text-slate-700">{activeShelf.name}</span>
-                <span className="text-slate-400">({activeShelfBooks.length} {t('titlesCountSuffix')} / {activeShelfBooks.reduce((sum, b) => sum + (b.quantity || 1), 0)} {t('piecesSuffix')})</span>
+                <span className="text-slate-400">({formatTitleCount(activeShelfBooks.length)} / {activeShelfBooks.reduce((sum, b) => sum + (b.quantity || 1), 0)} {t('piecesSuffix')})</span>
               </p>
             )}
           </div>
