@@ -26,11 +26,11 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
           {/* Top row: Brand + Language selector + mobile toggle in bottom-right */}
           <div className="flex min-w-0 items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2 sm:flex-wrap sm:gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
               <div className="p-2 bg-indigo-600 rounded-lg shrink-0">
                 <BookOpen className="w-5 h-5 sm:w-6 sm:h-6 text-on-accent" />
               </div>
-              <h1 className="min-w-0 text-lg sm:shrink-0 sm:text-xl font-bold tracking-tight text-chrome-text my-0 leading-tight truncate">
+              <h1 className="min-w-0 shrink-0 text-lg sm:text-xl font-bold tracking-tight text-chrome-text my-0 leading-tight truncate">
                 {t('appTitle')}
               </h1>
 
@@ -71,7 +71,7 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={() => setIsMobileMenuOpen(true)}
                 aria-label="Rozbalit menu"
-                className="sm:hidden h-8 self-center border border-chrome-line px-3 text-xs font-bold text-chrome-text bg-chrome-panel hover:bg-chrome-hover rounded-lg transition-colors cursor-pointer shrink-0"
+                className="sm:hidden h-8 self-start border border-chrome-line px-3 text-xs font-bold text-chrome-text bg-chrome-panel hover:bg-chrome-hover rounded-lg transition-colors cursor-pointer shrink-0"
                 title={t('expandMenu')}
               >
                 MENU

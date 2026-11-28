@@ -30,7 +30,8 @@ export class WorkspaceKeys {
     const previous = this.ids.get(cloudId);
     const next = emptyIds();
     const local = remap(archive, (table, key) => {
-      const localKey = next[table].get(key) ?? previous?.[table].get(key) ?? this.next--;
+      const stableLibraryKey = table === 'library' ? previous?.library.values().next().value : undefined;
+      const localKey = next[table].get(key) ?? previous?.[table].get(key) ?? stableLibraryKey ?? this.next--;
       next[table].set(key, localKey);
       return localKey;
     });

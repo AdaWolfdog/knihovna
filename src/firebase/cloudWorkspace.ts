@@ -34,9 +34,9 @@ interface LibraryState {
 const byId = <T extends { id?: number }>(a: T, b: T) => a.id! - b.id!;
 const serialized = (archive: LibraryArchive) => JSON.stringify({
   library: archive.library,
-  rooms: archive.rooms.toSorted(byId),
-  shelves: archive.shelves.toSorted(byId),
-  books: archive.books.toSorted(byId),
+  rooms: [...archive.rooms].sort(byId),
+  shelves: [...archive.shelves].sort(byId),
+  books: [...archive.books].sort(byId),
 });
 
 export function createCloudWorkspace(
