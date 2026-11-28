@@ -1,3 +1,5 @@
+import type { User } from 'firebase/auth';
+import { WelcomeScreen } from './components/WelcomeScreen';
 import { DatabaseContext, useDatabase } from './db/DatabaseContext';
 import type { CloudSession, SyncStatus } from './firebase/cloudSession';
 import { lazy, Suspense, useState, useEffect } from 'react';
@@ -11,6 +13,7 @@ import { LanguageProvider, useLanguage } from './i18n';
 
 type Tab = 'scan' | 'structure' | 'books';
 const ACTIVE_TAB_KEY = 'knihovnik_active_tab';
+const WELCOME_SEEN_KEY = 'knihovnik_welcome_seen';
 const AccountPanel = lazy(() => import('./components/AccountPanel').then(({ AccountPanel }) => ({ default: AccountPanel })));
 
 function readActiveTab(): Tab {
@@ -50,7 +53,7 @@ function LibraryContent({ tab, setActiveTab }: { tab: Tab; setActiveTab: (tab: T
   );
 }
 
-function AppContent() {
+function AppContent({ user }: { user: User | null | undefined }) {
   const [activeTab, setActiveTabState] = useState(readActiveTab);
   const [session, setSession] = useState<CloudSession | null>(null);
   const [sessionName, setSessionName] = useState('');
@@ -82,7 +85,7 @@ function AppContent() {
   return (
     <div className="min-h-screen supports-[height:100dvh]:min-h-dvh bg-slate-100 flex flex-col app-font">
       <Header activeTab={session?.readOnly ? 'books' : activeTab} setActiveTab={setActiveTab} readOnly={session?.readOnly} />
-      <Suspense fallback={null}><AccountPanel onSessionChange={setSession} onSessionName={setSessionName} onSyncStatus={setSyncStatus} /></Suspense>
+      <Suspense fallback={null}><AccountPanel user={user} onSessionChange={setSession} onSessionName={setSessionName} onSyncStatus={setSyncStatus} /></Suspense>
 
       {session && (
         <div className="mx-auto w-full max-w-6xl px-4 pt-3 text-sm text-slate-700 wrap-anywhere">
@@ -116,10 +119,74 @@ function AppContent() {
   );
 }
 
+function rememberEntry() {
+  try {
+    localStorage.setItem(WELCOME_SEEN_KEY, '1');
+  } catch {
+    // The current session can continue when browser storage is unavailable.
+  }
+}
+
+function AppEntry() {
+  const { t } = useLanguage();
+  const [user, setUser] = useState<User | null | undefined>();
+  const [canEnter, setCanEnter] = useState<boolean | undefined>(() => {
+    try {
+      return localStorage.getItem(WELCOME_SEEN_KEY) === '1' ? true : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+
+  useEffect(() => {
+    let active = true;
+    let stop: (() => void) | undefined;
+    void import('./firebase/auth').then(({ watchAccount }) => {
+      if (!active) return;
+      stop = watchAccount((next) => {
+        if (!active) return;
+        if (next) {
+          rememberEntry();
+          setCanEnter(true);
+        }
+        setUser(next);
+      });
+    }).catch(() => {
+      if (active) setUser(null);
+    });
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (canEnter !== undefined) return;
+    let active = true;
+    // Installations that already have a local library have been opened before.
+    void db.libraries.count().then((count) => {
+      if (active) setCanEnter(count > 0);
+    }).catch(() => {
+      if (active) setCanEnter(false);
+    });
+    return () => { active = false; };
+  }, [canEnter]);
+
+  if (canEnter || user) return <AppContent user={user} />;
+  if (user === undefined || canEnter === undefined) {
+    return <main className="welcome-screen"><p role="status">{t('accountLoading')}</p></main>;
+  }
+
+  return <WelcomeScreen onContinue={() => {
+    rememberEntry();
+    setCanEnter(true);
+  }} />;
+}
+
 export function App() {
   return (
     <LanguageProvider>
-      <AppContent />
+      <AppEntry />
     </LanguageProvider>
   );
 }
