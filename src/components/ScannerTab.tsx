@@ -1257,7 +1257,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
                     value={manualIsbn}
                     onChange={(e) => setManualIsbn(e.target.value)}
                     placeholder="978-80-..."
-                    className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-mono"
+                    className="min-w-0 flex-1 px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-mono"
                   />
                   <button
                     type="submit"

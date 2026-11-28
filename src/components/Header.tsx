@@ -20,14 +20,14 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header id="app-header" className="bg-chrome text-chrome-text shadow-md sticky top-0 z-30 transition-all">
       <div className="max-w-6xl mx-auto px-4 py-3 relative">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
           {/* Top row: Brand + Language selector + mobile toggle in bottom-right */}
           <div className="flex min-w-0 items-center justify-between gap-2">
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <div className="flex min-w-0 items-center gap-2 sm:flex-wrap sm:gap-3">
               <div className="p-2 bg-indigo-600 rounded-lg shrink-0">
                 <BookOpen className="w-5 h-5 sm:w-6 sm:h-6 text-on-accent" />
               </div>
-              <h1 className="min-w-0 text-lg sm:text-xl font-bold tracking-tight text-chrome-text my-0 leading-tight truncate">
+              <h1 className="min-w-0 text-lg sm:shrink-0 sm:text-xl font-bold tracking-tight text-chrome-text my-0 leading-tight truncate">
                 {t('appTitle')}
               </h1>
 
@@ -37,7 +37,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <div className="flex h-8 min-w-8 items-center justify-center gap-1 bg-chrome-panel/90 hover:bg-chrome-hover border border-chrome-line rounded-lg px-2 py-1 text-xs text-chrome-text transition shadow-inner focus-within:ring-2 focus-within:ring-chrome-muted">
                     <Globe className="w-3.5 h-3.5 text-chrome-muted shrink-0 hidden sm:inline" />
                     <span className="text-sm sm:hidden" aria-hidden="true">
-                      {selectedLanguage.flag ?? selectedLanguage.label}
+                      {language === 'emoji' ? '🌸' : selectedLanguage.flag ?? selectedLanguage.label}
                     </span>
                     <select
                       value={language}
@@ -79,14 +79,14 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Navigation tabs: hidden on mobile when collapsed, visible on sm+ or when mobile menu is open */}
           <div className={`${!isMobileMenuOpen ? 'hidden sm:block' : 'block'} w-full lg:w-auto`}>
             <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
-              <nav className="flex bg-chrome-panel p-1 rounded-lg">
+              <nav className="flex bg-chrome-panel p-1 rounded-lg max-sm:wrap-anywhere">
                 <button
                   type="button"
                   onClick={() => {
                     setActiveTab('scan');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`flex-1 sm:flex-none flex items-center justify-center space-x-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+                  className={`min-w-0 flex-1 sm:flex-none flex items-center justify-center space-x-1.5 px-2 sm:px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                     activeTab === 'scan'
                       ? 'bg-indigo-600 text-on-accent shadow'
                       : 'text-chrome-muted hover:text-chrome-text hover:bg-chrome-hover'
@@ -102,7 +102,7 @@ export const Header: React.FC<HeaderProps> = ({
                     setActiveTab('structure');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`flex-1 sm:flex-none flex items-center justify-center space-x-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+                  className={`min-w-0 flex-1 sm:flex-none flex items-center justify-center space-x-1.5 px-2 sm:px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                     activeTab === 'structure'
                       ? 'bg-indigo-600 text-on-accent shadow'
                       : 'text-chrome-muted hover:text-chrome-text hover:bg-chrome-hover'
@@ -118,7 +118,7 @@ export const Header: React.FC<HeaderProps> = ({
                     setActiveTab('books');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`flex-1 sm:flex-none flex items-center justify-center space-x-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+                  className={`min-w-0 flex-1 sm:flex-none flex items-center justify-center space-x-1.5 px-2 sm:px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                     activeTab === 'books'
                       ? 'bg-indigo-600 text-on-accent shadow'
                       : 'text-chrome-muted hover:text-chrome-text hover:bg-chrome-hover'
