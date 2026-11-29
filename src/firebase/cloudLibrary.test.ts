@@ -12,7 +12,7 @@ import {
   changeMembership, deleteCloudLibrary, getCloudLibrary, importArchive, loadArchive, RevisionConflict, saveArchive, saveArchives,
 } from './cloudLibrary';
 import { createCloudWorkspace } from './cloudWorkspace';
-import { decodeArchive, readLibraryArchive, splitArchive, type LibraryArchive } from './libraryArchive';
+import { decodeArchive, getImportDeviceId, readLibraryArchive, splitArchive, type LibraryArchive } from './libraryArchive';
 
 vi.mock('./auth', async () => {
   const { initializeApp: init } = await import('firebase/app');
@@ -41,6 +41,17 @@ describe('Library archive', () => {
     expect(decodeArchive(parts.join(''))).toEqual(source);
     expect(splitArchive('a'.repeat(179_999) + '📚').map((part) => part.at(-1)))
       .toEqual(['a', '\udcda']);
+  });
+
+  it('keeps the original import identity after legacy storage is cleared', async () => {
+    const database = new LibraryDatabase('import-device', { indexedDB: new IDBFactory(), IDBKeyRange });
+    try {
+      expect(await getImportDeviceId(database, 'legacy-device')).toBe('legacy-device');
+      expect(await getImportDeviceId(database, null)).toBe('legacy-device');
+      expect(await getImportDeviceId(database, 'another-device')).toBe('legacy-device');
+    } finally {
+      database.close();
+    }
   });
 
   it('reads a single library atomically and leaves the original records intact', async () => {
@@ -86,7 +97,11 @@ describe.runIf(Boolean(host))('Firestore rules and cloud migration', () => {
     connectFirestoreEmulator(owner, endpoint.hostname, Number(endpoint.port), {
       mockUserToken: { sub: 'owner', email: 'owner@example.com', email_verified: true },
     });
-    const id = await importArchive('owner', 'test-device', source);
+    const [id, concurrentId] = await Promise.all([
+      importArchive('owner', 'test-device', source),
+      importArchive('owner', 'test-device', source),
+    ]);
+    expect(concurrentId).toBe(id);
     const first = await getCloudLibrary(id);
     expect(await importArchive('owner', 'test-device', source)).toBe(id);
     expect((await getCloudLibrary(id)).revision).toBe(first.revision);
@@ -137,6 +152,15 @@ describe.runIf(Boolean(host))('Firestore rules and cloud migration', () => {
       const shelves = await workspace.db.shelves.toArray();
       const target = shelves.find((shelf) => shelf.libraryId !== book.libraryId)!;
       expect(target.id).not.toBe(book.shelfId);
+      const management = workspace.libraryManagement!;
+      expect(management.owns(book.libraryId)).toBe(true);
+      expect(management.owns(target.libraryId)).toBe(false);
+      await expect(management.remove(target.libraryId)).rejects.toThrow('owner');
+      await management.share(book.libraryId, ['bulk-one@example.com', 'BULK-TWO@example.com', 'bulk-one@example.com'], 'reader');
+      const members = await getDocsFromServer(collection(reference(owner), 'members'));
+      expect(members.docs.filter((member) => member.id.startsWith('bulk-'))).toHaveLength(2);
+      await management.share(book.libraryId, ['bulk-one@example.com'], 'editor');
+      expect((await getDocFromServer(doc(reference(owner), 'members', 'bulk-one@example.com'))).data()?.role).toBe('editor');
       await expect(workspace.db.shelves.update(target.id!, { name: 'Forbidden' })).rejects.toThrow('read-only');
       workspace.setLibraries([{ library: first, role: 'owner' }, { library: second, role: 'owner' }]);
       await moveBookToShelf(book.id!, book.shelfId, {

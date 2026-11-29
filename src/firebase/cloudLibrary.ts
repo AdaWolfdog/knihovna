@@ -148,13 +148,20 @@ export async function importArchive(uid: string, deviceId: string, archive: Libr
     return false;
   });
   if (ready) return id;
-  await saveArchive(id, uid, null, archive);
+  try {
+    await saveArchive(id, uid, null, archive);
+  } catch (error) {
+    if (!(error instanceof RevisionConflict)) throw error;
+    // Another tab may have completed this same import while its draft was being written.
+    const current = await getCloudLibrary(id);
+    if (current.ownerUid !== uid || (!current.revision && !current.deleted)) throw error;
+  }
   return id;
 }
 
-export async function createCloudLibrary(uid: string, name: string) {
+export async function createCloudLibrary(uid: string, name: string, color?: string) {
   return importArchive(uid, crypto.randomUUID(), {
-    library: { id: 1, name, createdAt: new Date() },
+    library: { id: 1, name, color, createdAt: new Date() },
     rooms: [], shelves: [], books: [],
   });
 }

@@ -49,7 +49,7 @@ export function AccountPanel({ user, onSessionChange, onSyncStatus }: AccountPan
   const actionClass = 'rounded-lg bg-indigo-600 px-3 py-2 font-medium text-on-accent disabled:opacity-50';
 
   return (
-    <details ref={menu} className="relative" onKeyDown={(event) => {
+    <details ref={menu} className="relative sm:static" onKeyDown={(event) => {
       if (event.key === 'Escape' && menu.current?.open) {
         menu.current.open = false;
         menu.current.querySelector('summary')?.focus();

@@ -89,14 +89,11 @@ function AppContent({ user }: { user: User | null | undefined }) {
         </Suspense>
       } />
 
-      {session && (
+      {session && syncStatus !== 'ready' && (
         <div className="mx-auto w-full max-w-6xl px-4 pt-3 text-sm text-slate-700 wrap-anywhere">
-          {t('cloudTitle')}
-          {syncStatus !== 'ready' && (
-            <p role={syncStatus === 'failed' || syncStatus === 'conflict' ? 'alert' : 'status'} className="mt-1">
+          <p role={syncStatus === 'failed' || syncStatus === 'conflict' ? 'alert' : 'status'} className="mt-1">
               {t(syncStatus === 'loading' ? 'cloudLoading' : syncStatus === 'saving' ? 'cloudSaving' : syncStatus === 'conflict' ? 'cloudConflict' : 'cloudSyncFailed')}
-            </p>
-          )}
+          </p>
         </div>
       )}
       <main tabIndex={-1} className="grow">

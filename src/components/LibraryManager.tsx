@@ -1,3 +1,4 @@
+import { LibrarySharePanel } from './LibrarySharePanel';
 import { useDatabase } from '../db/DatabaseContext';
 import { BackToTop } from './BackToTop';
 import { BookCoverImage } from './BookCoverImage';
@@ -16,7 +17,7 @@ import { BookQuantityControl } from './BookQuantityControl';
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { moveRoomToLibrary, moveShelfToRoom, type Book, type Library, type Room, type Shelf } from '../db/db';
-import { Plus, Trash2, Edit3, Check, X, FolderInput, Library as LibraryIcon, Folder, BookmarkCheck, ChevronRight, Eye, BookOpen, Image as ImageIcon, Smartphone } from 'lucide-react';
+import { Plus, Share2, Trash2, Edit3, Check, X, FolderInput, Library as LibraryIcon, Folder, BookmarkCheck, ChevronRight, Eye, BookOpen, Image as ImageIcon, Smartphone } from 'lucide-react';
 import { ManualBookModal } from './ManualBookModal';
 import { useLanguage } from '../i18n';
 
@@ -43,7 +44,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   onSelectShelfForScanning,
 }) => {
   const { language, t, translateDynamic } = useLanguage();
-  const { db, cloud, canEdit } = useDatabase();
+  const { db, cloud, canEdit, libraryManagement } = useDatabase();
   const isMobileLandscapeTable = useMobileLandscapeTable();
   const libraries = useLiveQuery(() => db.libraries.toArray(), []) || [];
   const rooms = useLiveQuery(() => db.rooms.toArray(), []) || [];
@@ -60,6 +61,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   const [newShelfName, setNewShelfName] = useState('');
 
   const [showAddLibrary, setShowAddLibrary] = useState(false);
+  const [savingLibrary, setSavingLibrary] = useState(false);
+  const [sharingLibraryId, setSharingLibraryId] = useState<number | null>(null);
   const [showAddRoom, setShowAddRoom] = useState(false);
   const [showAddShelf, setShowAddShelf] = useState(false);
 
@@ -162,16 +165,24 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   // Add Library
   const handleAddLibrary = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newLibraryName.trim()) return;
-    const id = await db.libraries.add({
-      name: newLibraryName.trim(),
-      color: newLibraryColor,
-      createdAt: new Date(),
-    });
-    setNewLibraryName('');
-    setNewLibraryColor(DEFAULT_LIBRARY_COLOR);
-    setShowAddLibrary(false);
-    setSelectedLibraryId(id);
+    const name = newLibraryName.trim();
+    if (!name || savingLibrary) return;
+    setSavingLibrary(true);
+    try {
+      if (libraryManagement) {
+        await libraryManagement.create(name, newLibraryColor);
+      } else {
+        const id = await db.libraries.add({ name, color: newLibraryColor, createdAt: new Date() });
+        setSelectedLibraryId(id);
+      }
+      setNewLibraryName('');
+      setNewLibraryColor(DEFAULT_LIBRARY_COLOR);
+      setShowAddLibrary(false);
+    } catch {
+      alert(t('dbSaveError'));
+    } finally {
+      setSavingLibrary(false);
+    }
   };
 
   const startLibraryEdit = (library: Library, mode: 'color' | 'name') => {
@@ -282,14 +293,27 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   };
 
   // Delete handlers
-  const handleDeleteLibrary = async (id: number) => {
-    if (confirm(t('confirmDeleteLibrary'))) {
-      await db.transaction('rw', [db.libraries, db.rooms, db.shelves, db.books], async () => {
-        await db.libraries.delete(id);
-        await db.rooms.where('libraryId').equals(id).delete();
-        await db.shelves.where('libraryId').equals(id).delete();
-        await db.books.where('libraryId').equals(id).delete();
-      });
+  const handleDeleteLibrary = async (library: Library) => {
+    const id = library.id;
+    if (id === undefined || savingLibrary
+      || !confirm(t('libraryDeleteNamedConfirm', { name: library.name }))) return;
+    setSavingLibrary(true);
+    try {
+      if (libraryManagement) {
+        await libraryManagement.remove(id);
+      } else {
+        await db.transaction('rw', [db.libraries, db.rooms, db.shelves, db.books], async () => {
+          await db.libraries.delete(id);
+          await db.rooms.where('libraryId').equals(id).delete();
+          await db.shelves.where('libraryId').equals(id).delete();
+          await db.books.where('libraryId').equals(id).delete();
+        });
+      }
+      if (sharingLibraryId === id) setSharingLibraryId(null);
+    } catch {
+      alert(t('dbSaveError'));
+    } finally {
+      setSavingLibrary(false);
     }
   };
 
@@ -383,7 +407,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
             </h3>
             <div className="flex shrink-0 items-center gap-1.5">
               {renderLocationSort('libraries')}
-              {!cloud && <button
+              {(!cloud || libraryManagement) && <button
+                disabled={savingLibrary}
                 onClick={() => setShowAddLibrary(!showAddLibrary)}
                 className="p-1.5 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-lg transition cursor-pointer"
                 title={t('addLibraryTitle')}
@@ -425,7 +450,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
               </div>
               <div className="flex gap-2 pt-1">
                 <button
-                  type="submit"
+                  type="submit" disabled={savingLibrary}
                   className="flex-1 py-1 px-3 bg-indigo-600 text-on-accent text-xs font-medium rounded-lg hover:bg-indigo-700 cursor-pointer"
                 >
                   {t('saveBtn')}
@@ -519,9 +544,10 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                   );
                 }
 
+                const owner = libraryManagement?.owns(lib.id);
                 return (
+                  <React.Fragment key={lib.id}>
                   <div
-                    key={lib.id}
                     onClick={() => setSelectedLibraryId(lib.id!)}
                     className={`flex items-center justify-between p-2.5 rounded-lg text-sm cursor-pointer transition ${
                       isSelected
@@ -564,10 +590,23 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>}
-                      {!cloud && <button
+                      {owner && <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSharingLibraryId(sharingLibraryId === lib.id ? null : lib.id!);
+                        }}
+                        className="cursor-pointer rounded p-1 text-slate-400 hover:text-indigo-600"
+                        title={t('libraryShareAction')}
+                        aria-label={`${t('libraryShareAction')} · ${lib.name}`}
+                        aria-expanded={sharingLibraryId === lib.id}
+                      ><Share2 className="size-3.5" /></button>}
+                      {(!cloud || owner) && <button
+                        type="button"
+                        disabled={savingLibrary}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleDeleteLibrary(lib.id!);
+                          void handleDeleteLibrary(lib);
                         }}
                         className="text-slate-400 hover:text-red-600 p-1 rounded cursor-pointer"
                         title={t('deleteLibraryTooltip')}
@@ -576,6 +615,11 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                       </button>}
                     </div>
                   </div>
+                  {owner && libraryManagement && sharingLibraryId === lib.id && (
+                    <LibrarySharePanel key={lib.id} libraryId={lib.id!} name={lib.name}
+                      management={libraryManagement} onClose={() => setSharingLibraryId(null)} />
+                  )}
+                  </React.Fragment>
                 );
               })
             )}

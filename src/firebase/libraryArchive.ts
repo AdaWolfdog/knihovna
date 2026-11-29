@@ -7,6 +7,17 @@ export interface LibraryArchive {
   books: Book[];
 }
 
+export function getImportDeviceId(database: LibraryDatabase, legacy: string | null) {
+  const key = 'knihovnik_cloud_import_device';
+  return database.transaction('rw', database.settings, async () => {
+    const stored = await database.settings.get(key);
+    if (stored) return stored.value;
+    const value = legacy || crypto.randomUUID();
+    await database.settings.add({ key, value });
+    return value;
+  });
+}
+
 export function readLibraryArchive(database: LibraryDatabase, libraryId: number) {
   const { libraries, rooms, shelves, books } = database;
   return database.transaction('r', [libraries, rooms, shelves, books], async (): Promise<LibraryArchive> => {

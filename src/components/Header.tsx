@@ -20,8 +20,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header id="app-header" className="bg-chrome text-chrome-text shadow-md sticky top-0 z-30 transition-all">
-      <div className={`max-w-6xl mx-auto px-4 py-3 relative ${account ? 'pr-14' : ''}`}>
-        {account && <div className="absolute right-4 top-3 z-40">{account}</div>}
+      <div className={`max-w-6xl mx-auto px-4 py-3 relative ${account ? 'max-sm:pr-14' : ''}`}>
         <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
           <div className="flex min-w-0 items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
@@ -65,7 +64,9 @@ export const Header: React.FC<HeaderProps> = ({
 
           </div>
 
-          <nav className="app-tab-bar flex bg-chrome-panel p-1 sm:rounded-lg">
+          <div className="contents sm:relative sm:ml-auto sm:flex sm:items-center sm:gap-2">
+            {account && <div className="absolute right-4 top-3 z-40 sm:static">{account}</div>}
+            <nav className="app-tab-bar flex bg-chrome-panel p-1 sm:rounded-lg">
             {([
               ['scan', 'navScan', QrCode],
               ['structure', 'navStructure', LibraryIcon],
@@ -86,7 +87,8 @@ export const Header: React.FC<HeaderProps> = ({
                 <span>{t(label)}</span>
               </button>
             ))}
-          </nav>
+            </nav>
+          </div>
         </div>
       </div>
     </header>

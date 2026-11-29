@@ -2,10 +2,11 @@ import Dexie, { type Transaction } from 'dexie';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { LibraryDatabase } from '../db/db';
 import {
-  getCloudLibrary, loadArchive, RevisionConflict, saveArchives, watchLibrary,
+  changeMembership, createCloudLibrary, deleteCloudLibrary, getCloudLibrary, loadArchive,
+  normalizeEmail, RevisionConflict, saveArchives, watchLibrary, watchMembers,
   type CloudLibrary, type LibraryRole,
 } from './cloudLibrary';
-import type { DatabaseScope } from '../db/DatabaseContext';
+import type { DatabaseScope, LibraryManagement } from '../db/DatabaseContext';
 import { readLibraryArchive, type LibraryArchive } from './libraryArchive';
 import { WorkspaceKeys } from './workspaceArchive';
 
@@ -40,7 +41,7 @@ const serialized = (archive: LibraryArchive) => JSON.stringify({
 });
 
 export function createCloudWorkspace(
-  uid: string, onStatus: (status: SyncStatus) => void, onUnavailable: () => void,
+  uid: string, onStatus: (status: SyncStatus) => void, onUnavailable: () => void, ownEmail = '',
 ): CloudSession & { setLibraries: (libraries: WorkspaceLibrary[]) => void } {
   const db = new LibraryDatabase('CloudWorkspace', { indexedDB: new IDBFactory(), IDBKeyRange });
   const tables = [db.libraries, db.rooms, db.shelves, db.books];
@@ -203,9 +204,39 @@ export function createCloudWorkspace(
     }
   }
 
+  function ownedState(id: number) {
+    const state = [...states.values()].find((entry) => entry.localId === id);
+    if (closed || state?.role !== 'owner') throw new Error('Only the library owner may manage access');
+    return state;
+  }
+
+  const libraryManagement: LibraryManagement = {
+    owns: (id) => id !== undefined && roles.get(id) === 'owner',
+    create: (name, color) => createCloudLibrary(uid, name, color),
+    remove: async (id) => {
+      const state = ownedState(id);
+      if (dirty || working || blocked) throw new Error('Library changes are still pending');
+      await deleteCloudLibrary(state.latest);
+    },
+    watch: (id, onChange, onError) => {
+      try {
+        return watchMembers(ownedState(id).latest.id, onChange, onError);
+      } catch {
+        onError();
+        return () => {};
+      }
+    },
+    share: async (id, emails, role) => {
+      const recipients = [...new Set(emails.map(normalizeEmail))];
+      if (recipients.includes(normalizeEmail(ownEmail))) throw new Error('Cannot share a library with its owner');
+      const target = ownedState(id).latest.id;
+      await Promise.all(recipients.map((email) => changeMembership(target, email, role)));
+    },
+  };
+
   return {
     id: 'account:' + uid,
-    db, cloud: true, canEdit,
+    db, cloud: true, canEdit, libraryManagement,
     setLibraries(libraries) {
       const ids = new Set(libraries.map(({ library }) => library.id));
       for (const [id, state] of states) {

@@ -53,6 +53,7 @@ export class LibraryDatabase extends Dexie {
   rooms!: Table<Room>;
   shelves!: Table<Shelf>;
   books!: Table<Book>;
+  settings!: Table<{ key: string; value: string }, string>;
 
   constructor(name = 'LibraryManagerDB', options?: DexieOptions) {
     super(name, options);
@@ -62,6 +63,7 @@ export class LibraryDatabase extends Dexie {
       shelves: '++id, roomId, libraryId, name',
       books: '++id, libraryId, roomId, shelfId, isbn, title, author, scannedAt',
     });
+    this.version(2).stores({ settings: 'key' });
   }
 }
 

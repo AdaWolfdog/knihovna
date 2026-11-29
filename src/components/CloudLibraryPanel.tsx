@@ -1,25 +1,23 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { db } from '../db/db';
 import { useLanguage, type TranslationKey } from '../i18n';
 import { refreshVerification, sendVerification } from '../firebase/auth';
 import {
-  changeMembership, createCloudLibrary, deleteCloudLibrary, getCloudLibrary, importArchive,
-  normalizeEmail, watchMembers, watchOwnedLibraries, watchShares,
-  type CloudLibrary, type Membership, type ShareRole,
+  getCloudLibrary, importArchive, normalizeEmail, watchOwnedLibraries, watchShares, type CloudLibrary,
 } from '../firebase/cloudLibrary';
 import { createCloudWorkspace, type SyncStatus, type CloudSession, type WorkspaceLibrary } from '../firebase/cloudWorkspace';
-import { readLibraryArchive } from '../firebase/libraryArchive';
+import { getImportDeviceId, readLibraryArchive } from '../firebase/libraryArchive';
 
 const deviceKey = 'knihovnik_cloud_import_device';
 const control = 'rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50';
 const button = 'rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-on-accent disabled:opacity-50';
 
-function getDeviceId() {
-  const saved = localStorage.getItem(deviceKey);
-  if (saved) return saved;
-  const id = crypto.randomUUID();
-  localStorage.setItem(deviceKey, id);
+async function getDeviceId() {
+  let legacy: string | null = null;
+  try { legacy = localStorage.getItem(deviceKey); } catch { /* Use IndexedDB. */ }
+  const id = await getImportDeviceId(db, legacy);
+  try { localStorage.setItem(deviceKey, id); } catch { /* IndexedDB already has the ID. */ }
   return id;
 }
 
@@ -35,23 +33,16 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
   const [owned, setOwned] = useState<CloudLibrary[]>();
   const [shared, setShared] = useState<WorkspaceLibrary[]>([]);
   const [verified, setVerified] = useState(user.emailVerified);
-  const [selection, setSelection] = useState('');
   const [source, setSource] = useState<'auto' | 'account' | 'local'>('auto');
   const [sync, setSync] = useState<SyncStatus>('ready');
-  const [members, setMembers] = useState<Membership[]>([]);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<TranslationKey>();
-  const [email, setEmail] = useState('');
-  const [role, setRole] = useState<ShareRole>('reader');
-  const [name, setName] = useState('');
   const sessionRef = useRef<ReturnType<typeof createCloudWorkspace>>(null);
   const choices = useMemo(() => [
     ...(owned?.map((library) => ({ library, role: 'owner' as const })) ?? []),
     ...shared,
   ], [owned, shared]);
   const showCloud = source === 'account' || (source === 'auto' && choices.length > 0);
-  const active = owned?.find((library) => library.id === selection);
-  const canManage = active !== undefined;
   const ownEmail = normalizeEmail(user.email ?? '');
   const error = () => setMessage('cloudUnavailable');
 
@@ -85,7 +76,7 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
     const session = createCloudWorkspace(user.uid, (status) => {
       setSync(status);
       onSyncStatus(status);
-    }, () => setMessage('cloudUnavailable'));
+    }, () => setMessage('cloudUnavailable'), ownEmail);
     sessionRef.current = session;
     onSessionChange(session);
     return () => {
@@ -94,7 +85,7 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
       onSessionChange(null);
       onSyncStatus('ready');
     };
-  }, [showCloud, user.uid, onSessionChange, onSyncStatus]);
+  }, [showCloud, user.uid, ownEmail, onSessionChange, onSyncStatus]);
 
   useEffect(() => {
     const session = sessionRef.current;
@@ -103,11 +94,6 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
     // Roles can change without any of the visible records changing.
     onSessionChange({ ...session });
   }, [choices, showCloud, onSessionChange]);
-
-  useEffect(() => {
-    if (!canManage) return;
-    return watchMembers(selection, setMembers, () => setMessage('cloudUnavailable'));
-  }, [canManage, selection]);
 
   useEffect(() => {
     function unload(event: BeforeUnloadEvent) {
@@ -148,7 +134,7 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
   function transfer() {
     if (!maySwitch() || !confirm(t('cloudImportConfirm', { email: user.email ?? '' }))) return;
     void perform(async () => {
-      const device = getDeviceId();
+      const device = await getDeviceId();
       const local = await db.libraries.toArray();
       for (const library of local) {
         await importArchive(user.uid, device, await readLibraryArchive(db, library.id!));
@@ -157,38 +143,10 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
     });
   }
 
-  function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!name.trim() || !maySwitch()) return;
-    void perform(async () => {
-      const id = await createCloudLibrary(user.uid, name.trim());
-      setSource('account');
-      setSelection(id);
-      setMembers([]);
-      setName('');
-      setMessage('cloudCreated');
-    });
-  }
-
-  function share(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!canManage) return;
-    const recipient = normalizeEmail(email);
-    if (!recipient || recipient === ownEmail || recipient.includes('/') || recipient.length > 254) {
-      setMessage('cloudInvalidEmail');
-      return;
-    }
-    void perform(async () => {
-      await changeMembership(selection, recipient, role);
-      setEmail('');
-      setMessage('cloudShareSaved');
-    });
-  }
-
   return (
-    <section aria-label={t('cloudTitle')} className="grid gap-3 border-t border-slate-200 pt-3">
+    <section aria-label={t('cloudDisplayedLibraries')} className="grid gap-3 border-t border-slate-200 pt-3">
       <label className="grid gap-1">
-        {t('cloudTitle')}
+        {t('cloudDisplayedLibraries')}
         <select className={control} value={showCloud ? 'account' : 'local'} onChange={(event) => {
           if (maySwitch()) setSource(event.target.value === 'account' ? 'account' : 'local');
         }} disabled={pending || !owned}>
@@ -205,13 +163,6 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
         </div>
       )}
       <button className={button} type="button" disabled={pending || !owned} onClick={transfer}>{t('cloudImport')}</button>
-      <form className="grid gap-1" onSubmit={create}>
-        <label className="grid gap-1">
-          {t('cloudNew')}
-          <input className={control} value={name} maxLength={2000} required onChange={(event) => setName(event.target.value)} />
-        </label>
-        <button className={control} type="submit" disabled={pending || !owned}>{t('cloudCreate')}</button>
-      </form>
       {!verified && (
         <div className="grid gap-1 border-t border-slate-200 pt-2">
           <p className="text-sm">{t('cloudVerifyPrompt')}</p>
@@ -225,57 +176,6 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
             if (!confirmed) setMessage('cloudVerifyPrompt');
           })}>{t('cloudRefreshVerification')}</button>
         </div>
-      )}
-      {Boolean(owned?.length) && (
-        <label className="grid gap-1">
-          {t('cloudManageLibrary')}
-          <select className={control} value={active?.id ?? ''} disabled={pending} onChange={(event) => {
-            setSelection(event.target.value);
-            setMembers([]);
-          }}>
-            <option value="">{t('cloudChooseLibrary')}</option>
-            {owned?.map((library) => <option key={library.id} value={library.id}>{library.name}</option>)}
-          </select>
-        </label>
-      )}
-      {canManage && (
-        <>
-          <form className="grid gap-2 border-t border-slate-200 pt-2" onSubmit={share}>
-            <label className="grid gap-1">
-              {t('cloudShareEmail')}
-              <input className={control} type="email" value={email} autoComplete="off" maxLength={254}
-                required onChange={(event) => setEmail(event.target.value)} />
-            </label>
-            <label className="grid gap-1">
-              {t('cloudRole')}
-              <select className={control} value={role} onChange={(event) => setRole(event.target.value as ShareRole)}>
-                <option value="reader">{t('cloudReader')}</option>
-                <option value="editor">{t('cloudEditor')}</option>
-              </select>
-            </label>
-            <button className={button} type="submit" disabled={pending}>{t('cloudSaveAccess')}</button>
-          </form>
-          <ul className="grid gap-2">
-            {members.map((member) => (
-              <li key={member.email} className="flex flex-wrap items-center justify-between gap-1 text-sm wrap-anywhere">
-                <span>{member.email} · {t(member.role === 'editor' ? 'cloudEditor' : 'cloudReader')}</span>
-                <button className={control} type="button" disabled={pending} onClick={() => void perform(async () => {
-                  await changeMembership(selection, member.email, null);
-                  setMessage('cloudShareSaved');
-                })}>{t('cloudRemoveAccess')}</button>
-              </li>
-            ))}
-          </ul>
-          <button className="rounded-lg border border-danger px-3 py-2 text-danger" type="button" disabled={pending}
-            onClick={() => {
-              if (!maySwitch() || !confirm(t('confirmDeleteLibrary'))) return;
-              void perform(async () => {
-                setSelection('');
-                await deleteCloudLibrary(active);
-                setMessage('cloudDeleted');
-              });
-            }}>{t('cloudDelete')}</button>
-        </>
       )}
       {pending && <p role="status">{t('cloudWorking')}</p>}
       {message && <p role={message === 'cloudUnavailable' || message === 'cloudUnsaved' ? 'alert' : 'status'} className="text-sm">{t(message)}</p>}
