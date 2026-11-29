@@ -53,6 +53,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
 
   const [requestedLibraryId, setSelectedLibraryId] = useState<number | null>(null);
   const [requestedRoomId, setSelectedRoomId] = useState<number | null>(null);
+  const [requestedShelfId, setRequestedShelfId] = useState<number | null>(null);
 
   // Form states
   const [newLibraryName, setNewLibraryName] = useState('');
@@ -135,32 +136,50 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   };
 
 
-  const selectedLibraryId = (libraries.find((library) => library.id === requestedLibraryId) ?? libraries[0])?.id ?? null;
+  const initialShelf = requestedLibraryId === null && requestedRoomId === null
+    ? shelves.find((shelf) => shelf.id === activeShelfId)
+    : undefined;
+  const selectedLibraryId = (libraries.find((library) => library.id === (requestedLibraryId ?? initialShelf?.libraryId))
+    ?? libraries[0])?.id ?? null;
   const canEditSelection = canEdit(selectedLibraryId ?? undefined);
   const selectedLibraryColor = libraries.find((library) => library.id === selectedLibraryId)?.color || DEFAULT_LIBRARY_COLOR;
-  const filteredRooms = rooms.filter((room) => room.libraryId === selectedLibraryId);
-  const selectedRoomId = (filteredRooms.find((room) => room.id === requestedRoomId) ?? filteredRooms[0])?.id ?? null;
-  const filteredShelves = shelves.filter((shelf) =>
-    shelf.roomId === selectedRoomId && shelf.libraryId === selectedLibraryId
-  );
 
-  // When library or room changes, if the selected context contains only 1 shelf, automatically set it as active
-  React.useEffect(() => {
-    if (!selectedLibraryId) return;
+  const roomsFor = (libraryId: number | null) => sortLocations('rooms', rooms.filter((room) => room.libraryId === libraryId));
+  const shelvesFor = (libraryId: number | null, roomId: number | null) => sortLocations('shelves', shelves.filter((shelf) =>
+    shelf.libraryId === libraryId && shelf.roomId === roomId
+  ));
+  function firstRoom(libraryId: number | null, options: Room[]) {
+    return options.find((room) => shelves.some((shelf) => shelf.libraryId === libraryId && shelf.roomId === room.id))
+      ?? options[0];
+  }
 
-    if (selectedRoomId) {
-      const roomShelves = shelves.filter((s) => s.roomId === selectedRoomId && s.libraryId === selectedLibraryId);
-      if (roomShelves.length === 1 && activeShelfId !== roomShelves[0].id) {
-        setActiveShelfId(roomShelves[0].id!);
-        return;
-      }
+  const filteredRooms = roomsFor(selectedLibraryId);
+  const selectedRoomId = (filteredRooms.find((room) => room.id === (requestedRoomId ?? initialShelf?.roomId))
+    ?? firstRoom(selectedLibraryId, filteredRooms))?.id ?? null;
+  const filteredShelves = shelvesFor(selectedLibraryId, selectedRoomId);
+  const activeShelf = filteredShelves.find((shelf) => shelf.id === (requestedShelfId ?? initialShelf?.id))
+    ?? filteredShelves[0];
+
+  function selectShelf(shelf: Shelf | undefined) {
+    setRequestedShelfId(shelf?.id ?? null);
+    if (shelf?.id !== undefined && canEdit(shelf.libraryId)) setActiveShelfId(shelf.id);
+  }
+
+  function selectRoom(room: Room) {
+    setSelectedRoomId(room.id!);
+    selectShelf(shelvesFor(room.libraryId, room.id!)[0]);
+  }
+
+  function selectLibrary(library: Library) {
+    const id = library.id!;
+    setSelectedLibraryId(id);
+    const room = firstRoom(id, roomsFor(id));
+    if (room) selectRoom(room);
+    else {
+      setSelectedRoomId(null);
+      selectShelf(undefined);
     }
-
-    const libraryShelves = shelves.filter((s) => s.libraryId === selectedLibraryId);
-    if (libraryShelves.length === 1 && activeShelfId !== libraryShelves[0].id) {
-      setActiveShelfId(libraryShelves[0].id!);
-    }
-  }, [selectedLibraryId, selectedRoomId, shelves, activeShelfId, setActiveShelfId]);
+  }
 
   // Add Library
   const handleAddLibrary = async (e: React.FormEvent) => {
@@ -174,6 +193,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
       } else {
         const id = await db.libraries.add({ name, color: newLibraryColor, createdAt: new Date() });
         setSelectedLibraryId(id);
+        setSelectedRoomId(null);
+        setRequestedShelfId(null);
       }
       setNewLibraryName('');
       setNewLibraryColor(DEFAULT_LIBRARY_COLOR);
@@ -234,6 +255,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
     setNewRoomName('');
     setShowAddRoom(false);
     setSelectedRoomId(id);
+    setRequestedShelfId(null);
   };
 
   // Add Shelf
@@ -253,6 +275,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
     if (shelfId === undefined) return;
     setNewShelfName('');
     setShowAddShelf(false);
+    setRequestedShelfId(shelfId);
     setActiveShelfId(shelfId);
   };
 
@@ -284,10 +307,12 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
       await moveRoomToLibrary(id, libraryId, db);
       setSelectedLibraryId(libraryId);
       setSelectedRoomId(id);
+      setRequestedShelfId(null);
     } else if (roomId !== undefined) {
       await moveShelfToRoom(id, roomId, libraryId, db);
       setSelectedLibraryId(libraryId);
       setSelectedRoomId(roomId);
+      setRequestedShelfId(id);
       setActiveShelfId(id);
     }
   };
@@ -364,7 +389,6 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   };
 
   // Books in active shelf
-  const activeShelf = shelves.find((s) => s.id === activeShelfId);
   const activeShelfBooks = useMemo(
     () => activeShelf ? books.filter((book) => book.shelfId === activeShelf.id) : [],
     [books, activeShelf],
@@ -548,7 +572,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                 return (
                   <React.Fragment key={lib.id}>
                   <div
-                    onClick={() => setSelectedLibraryId(lib.id!)}
+                    onClick={() => selectLibrary(lib)}
                     className={`flex items-center justify-between p-2.5 rounded-lg text-sm cursor-pointer transition ${
                       isSelected
                         ? 'bg-indigo-50 border border-indigo-300 text-indigo-900 font-medium'
@@ -685,7 +709,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                 {t('noRoomsYet')}
               </p>
             ) : (
-              sortLocations('rooms', filteredRooms).map((room) => {
+              filteredRooms.map((room) => {
                 const count = copyCount('rooms', room.id);
                 const isSelected = selectedRoomId === room.id;
                 const isEditing = canEditSelection && editingRoomId === room.id;
@@ -721,7 +745,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                 return (
                   <div
                     key={room.id}
-                    onClick={() => setSelectedRoomId(room.id!)}
+                    onClick={() => selectRoom(room)}
                     className={`flex items-center justify-between p-2.5 rounded-lg text-sm cursor-pointer transition ${
                       isSelected
                         ? 'bg-indigo-50 border border-indigo-300 text-indigo-900 font-medium'
@@ -838,9 +862,9 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                 {t('noShelvesYet')}
               </p>
             ) : (
-              sortLocations('shelves', filteredShelves).map((shelf) => {
+              filteredShelves.map((shelf) => {
                 const count = copyCount('shelves', shelf.id);
-                const isActive = activeShelfId === shelf.id;
+                const isActive = activeShelf?.id === shelf.id;
                 const isEditing = canEditSelection && editingShelfId === shelf.id;
 
                 if (isEditing) {
@@ -884,7 +908,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                       <BookmarkCheck className="size-4 shrink-0" style={{ color: selectedLibraryColor }} aria-hidden="true" />
                       <button
                         type="button"
-                        onClick={() => setActiveShelfId(shelf.id!)}
+                        onClick={() => selectShelf(shelf)}
                         className="text-left truncate font-inherit hover:underline cursor-pointer"
                         title={t('clickToViewBooksTooltip')}
                       >
@@ -895,7 +919,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setActiveShelfId(shelf.id!)}
+                        onClick={() => selectShelf(shelf)}
                         className={`text-xs px-2 py-0.5 rounded-full border transition cursor-pointer flex items-center gap-1 ${
                           isActive
                             ? 'bg-emerald-600 text-on-accent border-emerald-600'

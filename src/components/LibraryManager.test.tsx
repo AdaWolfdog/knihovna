@@ -252,6 +252,44 @@ describe('LibraryManager shelf books section', () => {
     expect(setActiveShelfId).toHaveBeenCalledWith(101);
   });
 
+  it('shows the first sorted shelf when switching libraries and rooms, and clears an empty room', async () => {
+    const createdAt = new Date();
+    librariesStore.push({ id: 2, name: 'Druhá knihovna', createdAt });
+    roomsStore.push(
+      { id: 21, libraryId: 2, name: 'A prázdná místnost', createdAt },
+      { id: 22, libraryId: 2, name: 'B pracovna', createdAt },
+      { id: 23, libraryId: 2, name: 'C dětský pokoj', createdAt },
+    );
+    shelvesStore.push(
+      { id: 200, libraryId: 2, roomId: 22, name: 'Police Z', createdAt },
+      { id: 201, libraryId: 2, roomId: 22, name: 'Police A', createdAt },
+      { id: 210, libraryId: 2, roomId: 23, name: 'Police D', createdAt },
+      { id: 211, libraryId: 2, roomId: 23, name: 'Police C', createdAt },
+    );
+    booksStore.push(
+      { ...booksStore[0], id: 3, libraryId: 2, roomId: 22, shelfId: 201, title: 'Kniha z pracovny' },
+      { ...booksStore[0], id: 4, libraryId: 2, roomId: 23, shelfId: 211, title: 'Kniha z dětského pokoje' },
+    );
+    await act(async () => root.render(<LibraryManager activeShelfId={100}
+      setActiveShelfId={vi.fn()} onSelectShelfForScanning={vi.fn()} />));
+
+    const preview = () => container.querySelector('[data-testid="shelf-books-section"]')?.textContent;
+    const select = async (name: string) => {
+      const label = [...container.querySelectorAll('span')].find((element) => element.textContent === name);
+      expect(label).toBeDefined();
+      await act(async () => label!.click());
+    };
+    await select('Druhá knihovna');
+    expect(preview()).toContain('Police A');
+    expect(preview()).toContain('Kniha z pracovny');
+    await select('C dětský pokoj');
+    expect(preview()).toContain('Police C');
+    expect(preview()).toContain('Kniha z dětského pokoje');
+    expect(preview()).not.toContain('Kniha z pracovny');
+    await select('A prázdná místnost');
+    expect(preview()).not.toContain('Kniha z dětského pokoje');
+  });
+
   it('automatically selects the only shelf when switching to another library with 1 shelf', async () => {
     // Library 2 has 1 room (20) and 1 shelf (200)
     librariesStore.push({ id: 2, name: 'Druhá knihovna', color: '#10b981', createdAt: new Date() });
