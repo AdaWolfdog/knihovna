@@ -11,9 +11,11 @@ interface BookGalleryProps {
   isMobileLandscapeTable: boolean;
   getLibraryColor: (book: Book) => string | undefined;
   renderBookActions: (book: Book) => ReactNode;
+  onBookTitleClick?: (book: Book) => void;
+  canEditBook?: (book: Book) => boolean;
 }
 
-export function BookGallery({ sortedBooks, isMobileLandscapeTable, getLibraryColor, renderBookActions }: BookGalleryProps) {
+export function BookGallery({ sortedBooks, isMobileLandscapeTable, getLibraryColor, renderBookActions, onBookTitleClick, canEditBook }: BookGalleryProps) {
   const { t } = useLanguage();
 
   return (
@@ -41,7 +43,11 @@ export function BookGallery({ sortedBooks, isMobileLandscapeTable, getLibraryCol
               <div>
                 <h3 className="flex items-start gap-1.5 text-sm font-bold text-slate-900">
                   <BookOpen className="mt-0.5 size-4 shrink-0" style={{ color }} aria-hidden="true" />
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+                  {onBookTitleClick ? (
+                    <button type="button" onClick={() => onBookTitleClick(book)} title={t(canEditBook?.(book) ? 'editBookTooltip' : 'bookDetailTitle')} className="min-w-0 text-left [overflow-wrap:anywhere] hover:underline focus-visible:underline cursor-pointer">{title}</button>
+                  ) : (
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+                  )}
                 </h3>
                 <p className="text-xs text-slate-500 [overflow-wrap:anywhere]">{book.author || t('unknownAuthor')}</p>
               </div>

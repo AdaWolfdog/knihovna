@@ -122,7 +122,11 @@ export const cs = {
   coverOnlyBannerTitle: 'Pro ISBN {isbn} se našla obálka.',
   errorProcessingIsbn: 'Chyba při zpracování ISBN.',
   bookSkippedMsg: 'Kniha {isbn} byla přeskočena. Můžete pokračovat v rychlém skenování.',
-  fastScanCompletedMsg: 'Rychlé skenování dokončeno! Všechny knihy byly úspěšně naskenovány.',
+  fastScanCompletedMsg: "Všechny knihy jsou naskenované a uložené",
+  fastScanContinue: "Pokračovat do knihovny",
+  scanGuideImage: "Ukázka čárového kódu ISBN",
+  scanGuideText: "Naskenujte čárový kód knihy. Nejčastěji bývá na zadní obálce, může ale také být na vnitřních stranách. Ujistěte se, že kamera zabírá celý čárový kód. Pokud má kniha pouze číselný kód, skener jej po chvíli automaticky rozpozná. Pokud kniha nemá žádný kód, můžete ji",
+  scanGuideManual: "zadat ručně",
   rescanSkippedInstructions: 'V seznamu přeskočených máte {count} knih. Naskenujte čárový kód jedné z přeskočených knih pro vyplnění jejích údajů.',
   quantityIncreasedMsg: 'Navýšen počet kusů na {qty} ks v polici "{shelf}".',
   allSkippedSavedSuccess: 'Všechny přeskočené knihy byly úspěšně doplněny a uloženy!',
@@ -289,6 +293,7 @@ export const cs = {
 
   // ManualBookModal
   manualModalEditTitle: 'Upravit údaje o knize',
+  bookDetailTitle: 'Detail knihy',
   manualModalCreateTitle: 'Ruční zadání údajů o knize',
   manualModalTargetShelf: 'Cílová police:',
   saveBookBtn: 'Uložit knihu',

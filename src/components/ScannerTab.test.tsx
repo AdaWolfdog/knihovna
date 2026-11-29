@@ -69,6 +69,11 @@ describe('ScannerTab component real workflow', () => {
   let nextBookId = 1;
 
   beforeEach(() => {
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+    });
+    localStorage.setItem('knihovnik_scan_guide_seen', '1');
     booksStore = [];
     nextBookId = 1;
     scanCallback = null;
@@ -136,6 +141,48 @@ describe('ScannerTab component real workflow', () => {
     container.remove();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('opens the guide from the camera preview and allows manual entry without opening the camera', async () => {
+    localStorage.removeItem('knihovnik_scan_guide_seen');
+    await act(async () => root.render(<ScannerTab activeShelfId={10} onNavigateToStructure={vi.fn()} />));
+    const preview = container.querySelector('button[aria-label="Spustit skenování"]');
+    expect(preview).not.toBeNull();
+    await act(async () => (preview as HTMLButtonElement).click());
+    const dialog = container.querySelector('dialog');
+    expect(dialog?.textContent).toContain('Naskenujte čárový kód knihy.');
+    expect(scanCallback).toBeNull();
+    expect(dialog?.querySelector('img[alt="Ukázka čárového kódu ISBN"]')).not.toBeNull();
+    const manual = [...dialog!.querySelectorAll('button')].find((button) => button.textContent === 'zadat ručně')!;
+    await act(async () => manual.click());
+    expect(scanCallback).toBeNull();
+    expect(localStorage.getItem('knihovnik_scan_guide_seen')).toBe('1');
+    expect(container.querySelector('dialog')).toBeNull();
+    expect(container.querySelector('form input[required]')).not.toBeNull();
+  });
+
+  it('shows the completion and opens the library after a successful fast scan', async () => {
+    const navigate = vi.fn();
+    vi.spyOn(isbnService, 'lookupBookByIsbnDetailed').mockResolvedValue({
+      metadata: { isbn: '9788025703670', title: 'Uložená kniha', author: '', publishedYear: '' },
+      isNetworkError: false,
+    });
+    await act(async () => root.render(<ScannerTab activeShelfId={10} onNavigateToStructure={navigate} />));
+    const click = async (label: string) => {
+      const button = [...container.querySelectorAll('button')].find((item) => item.textContent?.includes(label))!;
+      await act(async () => button.click());
+    };
+    await click('Zapnout rychlé skenování');
+    await click('Spustit skenování');
+    await act(async () => scanCallback!({ getText: () => '9788025703670' }));
+    expect(booksStore).toHaveLength(1);
+    await click('Dokončit');
+    const dialog = container.querySelector('dialog');
+    expect(dialog?.textContent).toContain('Všechny knihy jsou naskenované a uložené');
+    expect(dialog?.querySelector('img')).not.toBeNull();
+    expect(container.textContent).not.toContain('Zastavit fotoaparát');
+    await click('Pokračovat do knihovny');
+    expect(navigate).toHaveBeenCalledOnce();
   });
 
   it('renders shelf information and starts camera scanning', async () => {

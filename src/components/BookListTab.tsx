@@ -105,7 +105,7 @@ export const BookListTab: React.FC = () => {
     keywords?: string;
     coverUrl?: string;
   }) => {
-    if (editingBook && editingBook.id) {
+    if (editingBook && editingBook.id && canEdit(editingBook.libraryId)) {
       await db.books.update(editingBook.id, updatedFields);
       setEditingBook(null);
     }
@@ -307,6 +307,8 @@ export const BookListTab: React.FC = () => {
             isMobileLandscapeTable={isMobileLandscapeTable}
             getLibraryColor={(book) => librariesMap.get(book.libraryId)?.color}
             renderBookActions={renderBookActions}
+            onBookTitleClick={setEditingBook}
+            canEditBook={(book) => canEdit(book.libraryId)}
           />
         ) : (
           <div>
@@ -379,7 +381,8 @@ export const BookListTab: React.FC = () => {
                         <td className="p-3">
                           <div className="flex items-start gap-1.5 font-bold text-slate-900 text-sm">
                             <BookOpen className="mt-0.5 size-4 shrink-0" style={{ color: libColor }} aria-hidden="true" />
-                            <span>{book.title || t('unknownTitle')}</span>
+                            <button type="button" onClick={() => setEditingBook(book)} title={t(canEdit(book.libraryId) ? 'editBookTooltip' : 'bookDetailTitle')}
+                              className="text-left hover:underline focus-visible:underline cursor-pointer">{book.title || t('unknownTitle')}</button>
                           </div>
                           <div className="text-slate-500">{book.author || t('unknownAuthor')}</div>
                           {book.translator && (
@@ -461,6 +464,7 @@ export const BookListTab: React.FC = () => {
       {editingBook && (
         <ManualBookModal
           initialData={editingBook}
+          readOnly={!canEdit(editingBook.libraryId)}
           shelfName={shelvesMap.get(editingBook.shelfId)?.name || ''}
           onSave={handleSaveEditedBook}
           onClose={() => setEditingBook(null)}

@@ -10,8 +10,13 @@ import { DuplicateModal } from './DuplicateModal';
 import { ManualBookModal } from './ManualBookModal';
 import { BookConfirmModal } from './BookConfirmModal';
 import catLoadingImg from '../assets/cat-loading.png';
+import { ScannerDialog } from './ScannerDialog';
+import barcodeExample from '../assets/isbn-barcode-example.svg';
+import type { SyncStatus } from '../firebase/cloudWorkspace';
 import catThumbsupImg from '../assets/cat-thumbsup.png';
 import { useLanguage } from '../i18n';
+
+const SCAN_GUIDE_KEY = 'knihovnik_scan_guide_seen';
 
 const BARCODE_GRACE_MS = 4000;
 const OCR_WARNING_MS = 4500;
@@ -25,11 +30,13 @@ function hasCameraFrame(video: HTMLVideoElement | null): video is HTMLVideoEleme
 interface ScannerTabProps {
   activeShelfId: number | null;
   onNavigateToStructure: () => void;
+  syncStatus?: SyncStatus;
 }
 
 export const ScannerTab: React.FC<ScannerTabProps> = ({
   activeShelfId,
   onNavigateToStructure,
+  syncStatus = 'ready',
 }) => {
   const { t } = useLanguage();
   const { db } = useDatabase();
@@ -43,6 +50,11 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   } | null>(null);
 
   const [isScanning, setIsScanning] = useState(false);
+  const [showScanGuide, setShowScanGuide] = useState(false);
+  const [showFastCompletion, setShowFastCompletion] = useState(false);
+  const guideSeen = useRef(false);
+  const fastSaved = useRef(0);
+  const fastHadError = useRef(false);
   const [manualIsbn, setManualIsbn] = useState('');
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{
@@ -308,6 +320,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     const shouldWarn = isFastScanModeRef.current ? elapsed >= FAST_SCAN_WARNING_MS : elapsed > OCR_WARNING_MS;
     if (shouldWarn) {
       ocrAttemptCountRef.current += 1;
+      if (isFastScanModeRef.current) fastHadError.current = true;
       stopCamera();
 
       if (ocrAttemptCountRef.current === 1) {
@@ -408,6 +421,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             await handleProcessIsbn(decodedText);
           } catch (err) {
             console.error('Unhandled scan callback error:', err);
+            if (isFastScanModeRef.current) fastHadError.current = true;
             setHasScannerError(true);
             isProcessingRef.current = false;
           }
@@ -429,6 +443,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
         if (decodePromise && typeof decodePromise.catch === 'function') {
           decodePromise.catch((err: any) => {
+            if (session === cameraSessionRef.current && isFastScanModeRef.current) fastHadError.current = true;
             if (session !== cameraSessionRef.current) return;
             console.error('Async camera startup failure:', err);
             stopCamera();
@@ -453,6 +468,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     } catch (err: any) {
       if (session !== cameraSessionRef.current) return;
       console.error('Error starting camera:', err);
+      if (isFastScanModeRef.current) fastHadError.current = true;
       stopCamera();
       setHasScannerError(true);
       const errorMessage = typeof err === 'string' ? err : err?.message || '';
@@ -469,6 +485,35 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       }
     }
   };
+
+  function rememberScanGuide() {
+    guideSeen.current = true;
+    try { localStorage.setItem(SCAN_GUIDE_KEY, '1'); } catch { /* Remember it for this visit. */ }
+    setShowScanGuide(false);
+  }
+
+  function scanNow() {
+    setOcrErrorState(null);
+    void startCamera();
+  }
+
+  function launchScanning() {
+    if (!activeShelfIdRef.current || isProcessingRef.current) return;
+    let seen = guideSeen.current;
+    try { seen ||= localStorage.getItem(SCAN_GUIDE_KEY) === '1'; } catch { /* Show the guide if needed. */ }
+    if (seen) scanNow();
+    else setShowScanGuide(true);
+  }
+
+  function enableFastScanning() {
+    fastSaved.current = 0;
+    fastHadError.current = false;
+    setIsFastScanMode(true);
+    setStatusMessage({ type: 'info', text: t('fastScanModeActivated') });
+  }
+
+  const unresolvedFastScan = Boolean(networkErrorIsbnBanner || unrecognizedIsbnBanner);
+  const finishingBlocked = loading || saving || unresolvedFastScan || syncStatus === 'saving' || syncStatus === 'loading';
 
   // Main logic for processing ISBN code
   const handleProcessIsbn = async (rawIsbn: string) => {
@@ -571,6 +616,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         setLoading(false);
         isProcessingRef.current = false;
         if (isFastScanModeRef.current) {
+          fastHadError.current = true;
           setNetworkErrorIsbnBanner(cleanIsbn);
           setStatusMessage({
             type: 'error',
@@ -591,6 +637,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         const coverUrl = lookupResult.coverUrl;
         if (coverUrl) setFoundCovers((previous) => ({ ...previous, [cleanIsbn]: coverUrl }));
         if (isFastScanModeRef.current) {
+          fastHadError.current = true;
           setUnrecognizedIsbnBanner(cleanIsbn);
           setStatusMessage({
             type: 'info',
@@ -628,6 +675,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       }
     } catch (err) {
       console.error('Processing ISBN error:', err);
+      if (isFastScanModeRef.current) fastHadError.current = true;
       setStatusMessage({ type: 'error', text: t('errorProcessingIsbn') });
       setHasScannerError(true);
       isProcessingRef.current = false;
@@ -657,13 +705,15 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   };
 
   const handleFinishFastScanning = () => {
+    if (finishingBlocked) return;
     if (skippedIsbns.length === 0) {
+      stopCamera();
       setIsFastScanMode(false);
       setIsProcessingSkippedList(false);
-      setStatusMessage({
-        type: 'success',
-        text: t('fastScanCompletedMsg'),
-      });
+      if (fastSaved.current > 0 && !fastHadError.current && syncStatus === 'ready') {
+        setStatusMessage(null);
+        setShowFastCompletion(true);
+      }
       return;
     }
 
@@ -737,6 +787,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         return { book: { ...newBook, id }, isExisting: false };
       });
 
+      if (isFastScanModeRef.current) fastSaved.current += 1;
       setRecentScans((prev) => [book, ...prev.filter((scan) => scan.id !== book.id)]);
       if (cleanIsbn && skippedIsbnsRef.current.includes(cleanIsbn)) {
         const remaining = skippedIsbnsRef.current.filter((i) => i !== cleanIsbn);
@@ -779,6 +830,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       return true;
     } catch (dbError) {
       console.error('Failed to save book to database:', dbError);
+      if (isFastScanModeRef.current) fastHadError.current = true;
       setHasScannerError(true);
       setStatusMessage({
         type: 'error',
@@ -881,13 +933,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
               {/* Mobile button */}
               <button
-                onClick={() => {
-                  setIsFastScanMode(true);
-                  setStatusMessage({
-                    type: 'info',
-                    text: t('fastScanModeActivated'),
-                  });
-                }}
+                onClick={enableFastScanning}
                 className="w-full sm:hidden py-2.5 px-4 bg-amber-500 hover:bg-amber-400 text-on-warning font-bold text-xs rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Zap className="w-4 h-4 fill-current" />
@@ -897,13 +943,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
               {/* Desktop toggle button */}
               <div className="hidden sm:flex items-center gap-2 shrink-0">
                 <button
-                  onClick={() => {
-                    setIsFastScanMode(true);
-                    setStatusMessage({
-                      type: 'info',
-                      text: t('fastScanModeActivated'),
-                    });
-                  }}
+                  onClick={enableFastScanning}
                   className="py-2.5 px-4 bg-amber-500 hover:bg-amber-400 text-on-warning font-bold text-xs rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Zap className="w-4 h-4 fill-current" />
@@ -932,7 +972,8 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   onClick={handleFinishFastScanning}
-                  className="flex-1 sm:flex-initial py-2 sm:py-2.5 px-3 sm:px-4 bg-emerald-600 hover:bg-emerald-700 text-on-accent font-bold text-xs rounded-lg sm:rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  disabled={finishingBlocked}
+                  className="flex-1 sm:flex-initial py-2 sm:py-2.5 px-3 sm:px-4 bg-emerald-600 hover:bg-emerald-700 text-on-accent font-bold text-xs rounded-lg sm:rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   <span>
@@ -1149,6 +1190,39 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         </div>
       )}
 
+      {showScanGuide && (
+        <ScannerDialog title={t('startScanningBtn')} onClose={() => setShowScanGuide(false)}>
+          <img src={barcodeExample} alt={t('scanGuideImage')} className="mx-auto my-4 w-48 rounded-lg border border-slate-200" />
+          <p className="text-sm leading-relaxed">
+            {t('scanGuideText')}{' '}
+            <button type="button" className="cursor-pointer font-semibold text-indigo-700 underline" onClick={() => {
+              rememberScanGuide();
+              setManualModalIsbn('');
+              setShowManualModal(true);
+            }}>{t('scanGuideManual')}</button>.
+          </p>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" className="rounded-lg border border-slate-200 px-3 py-2" onClick={() => setShowScanGuide(false)}>
+              {t('cancelBtn')}
+            </button>
+            <button type="button" className="rounded-lg bg-indigo-600 px-3 py-2 font-semibold text-on-accent" onClick={(event) => {
+              event.currentTarget.closest('dialog')?.close();
+              rememberScanGuide();
+              scanNow();
+            }}>{t('startScanningBtn')}</button>
+          </div>
+        </ScannerDialog>
+      )}
+      {showFastCompletion && (
+        <ScannerDialog title={t('fastScanCompletedMsg')} onClose={() => setShowFastCompletion(false)}>
+          <img src={catThumbsupImg} alt="" className="mx-auto my-3 size-28 object-contain" />
+          <button type="button" className="w-full rounded-lg bg-indigo-600 px-3 py-2 font-semibold text-on-accent"
+            onClick={() => { setShowFastCompletion(false); onNavigateToStructure(); }}>
+            {t('fastScanContinue')}
+          </button>
+        </ScannerDialog>
+      )}
+
       {/* Main Scanner Section */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-6">
         {/* Left: Camera Scanner Box */}
@@ -1192,9 +1266,15 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             )}
 
             {!isScanning && !showThumbsUpOverlay && (
-              <div className="absolute inset-0 flex flex-col sm:flex-col items-center justify-center p-2 sm:p-4 bg-overlay/90 space-y-1 sm:space-y-3">
+              <button
+                type="button"
+                onClick={launchScanning}
+                disabled={!activeShelfId}
+                aria-label={t('startScanningBtn')}
+                className="absolute inset-0 flex flex-col sm:flex-col items-center justify-center p-2 sm:p-4 bg-overlay/90 space-y-1 sm:space-y-3 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              >
                 <Camera className="w-8 h-8 sm:w-12 sm:h-12 text-overlay-muted stroke-1" />
-              </div>
+              </button>
             )}
           </div>
 
@@ -1218,10 +1298,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           <div className="w-full flex gap-2">
             {!isScanning ? (
               <button
-                onClick={() => {
-                  setOcrErrorState(null);
-                  startCamera();
-                }}
+                onClick={launchScanning}
                 disabled={!activeShelfId}
                 className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-on-accent font-semibold text-sm rounded-xl transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
               >

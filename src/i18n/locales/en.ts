@@ -124,7 +124,11 @@ export const en: Record<TranslationKey, string> = {
   coverOnlyBannerTitle: 'A cover was found for ISBN {isbn}.',
   errorProcessingIsbn: 'Error processing ISBN.',
   bookSkippedMsg: 'Book {isbn} was skipped. You can continue fast scanning.',
-  fastScanCompletedMsg: 'Fast scanning completed! All books were successfully scanned.',
+  fastScanCompletedMsg: "All books have been scanned and saved",
+  fastScanContinue: "Continue to the library",
+  scanGuideImage: "Example ISBN barcode",
+  scanGuideText: "Scan the book’s barcode. It is usually on the back cover, but it can also be inside the book. Make sure the entire barcode is visible to the camera. If the book only has a printed number, the scanner will recognize it after a moment. If the book has no code, you can",
+  scanGuideManual: "enter it manually",
   rescanSkippedInstructions: 'You have {count} skipped books. Scan the barcode of a skipped book to fill in its details.',
   quantityIncreasedMsg: 'Increased quantity to {qty} pcs on shelf "{shelf}".',
   allSkippedSavedSuccess: 'All skipped books have been filled and saved!',
@@ -291,6 +295,7 @@ export const en: Record<TranslationKey, string> = {
 
   // ManualBookModal
   manualModalEditTitle: 'Edit book details',
+  bookDetailTitle: 'Book details',
   manualModalCreateTitle: 'Manual book entry',
   manualModalTargetShelf: 'Target shelf:',
   saveBookBtn: 'Save book',

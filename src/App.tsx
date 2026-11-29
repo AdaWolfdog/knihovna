@@ -26,7 +26,7 @@ function readActiveTab(): Tab {
   }
 }
 
-function LibraryContent({ tab, setActiveTab }: { tab: Tab; setActiveTab: (tab: Tab) => void }) {
+function LibraryContent({ tab, setActiveTab, syncStatus }: { tab: Tab; setActiveTab: (tab: Tab) => void; syncStatus: SyncStatus }) {
   const { db, cloud, canEdit } = useDatabase();
   const [selectedShelfId, setActiveShelfId] = useState<number | null>(null);
   const shelves = useLiveQuery(() => db.shelves.toArray(), [db]) || [];
@@ -37,7 +37,7 @@ function LibraryContent({ tab, setActiveTab }: { tab: Tab; setActiveTab: (tab: T
   return (
     <>
       {tab === 'scan' && (
-        <ScannerTab activeShelfId={scanShelf?.id ?? null} onNavigateToStructure={() => setActiveTab('structure')} />
+        <ScannerTab syncStatus={syncStatus} activeShelfId={scanShelf?.id ?? null} onNavigateToStructure={() => setActiveTab('structure')} />
       )}
       {tab === 'structure' && (
         <LibraryManager
@@ -99,7 +99,7 @@ function AppContent({ user, signOutGuard }: { user: User | null; signOutGuard: {
       )}
       <main tabIndex={-1} className="grow">
         <DatabaseContext.Provider value={session}>
-          <LibraryContent key={session?.id ?? 'local'} tab={activeTab} setActiveTab={setActiveTab} />
+          <LibraryContent key={session?.id ?? 'local'} tab={activeTab} setActiveTab={setActiveTab} syncStatus={syncStatus} />
         </DatabaseContext.Provider>
       </main>
 

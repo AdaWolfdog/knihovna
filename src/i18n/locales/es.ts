@@ -124,7 +124,11 @@ export const es: Record<TranslationKey, string> = {
   coverOnlyBannerTitle: 'Se encontró una portada para el ISBN {isbn}.',
   errorProcessingIsbn: 'Error al procesar el ISBN.',
   bookSkippedMsg: 'Se omitió el libro {isbn}. Puede continuar con el escaneo rápido.',
-  fastScanCompletedMsg: '¡Escaneo rápido completado! Todos los libros fueron escaneados con éxito.',
+  fastScanCompletedMsg: "Todos los libros se han escaneado y guardado",
+  fastScanContinue: "Continuar a la biblioteca",
+  scanGuideImage: "Ejemplo de código de barras ISBN",
+  scanGuideText: "Escanee el código de barras del libro. Suele estar en la contraportada, pero también puede aparecer en una página interior. Asegúrese de que la cámara capte el código completo. Si el libro solo tiene un número impreso, el escáner lo reconocerá en unos instantes. Si el libro no tiene ningún código, puede",
+  scanGuideManual: "introducirlo manualmente",
   rescanSkippedInstructions: 'Tiene {count} libros omitidos. Escanee el código de barras de un libro omitido para rellenar sus datos.',
   quantityIncreasedMsg: 'Cantidad aumentada a {qty} uds en el estante "{shelf}".',
   allSkippedSavedSuccess: '¡Todos los libros omitidos se completaron y guardaron con éxito!',
@@ -291,6 +295,7 @@ export const es: Record<TranslationKey, string> = {
 
   // ManualBookModal
   manualModalEditTitle: 'Editar datos del libro',
+  bookDetailTitle: 'Detalle del libro',
   manualModalCreateTitle: 'Entrada manual de datos del libro',
   manualModalTargetShelf: 'Estante de destino:',
   saveBookBtn: 'Guardar libro',

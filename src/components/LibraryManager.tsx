@@ -382,7 +382,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
     keywords?: string;
     coverUrl?: string;
   }) => {
-    if (editingBook && editingBook.id) {
+    if (editingBook && editingBook.id && canEdit(editingBook.libraryId)) {
       await db.books.update(editingBook.id, updatedFields);
       setEditingBook(null);
     }
@@ -1053,6 +1053,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
               isMobileLandscapeTable={isMobileLandscapeTable}
               getLibraryColor={() => activeShelfLibrary?.color}
               renderBookActions={renderBookActions}
+              onBookTitleClick={setEditingBook}
+              canEditBook={(book) => canEdit(book.libraryId)}
             />
           </div>
         ) : (
@@ -1118,7 +1120,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                         <td className="p-3">
                           <div className="flex items-start gap-1.5 font-bold text-slate-900 text-sm">
                             <BookOpen className="mt-0.5 size-4 shrink-0" style={{ color: activeShelfLibrary?.color || DEFAULT_LIBRARY_COLOR }} aria-hidden="true" />
-                            <span>{book.title || t('unknownTitle')}</span>
+                            <button type="button" onClick={() => setEditingBook(book)} title={t(canEdit(book.libraryId) ? 'editBookTooltip' : 'bookDetailTitle')}
+                              className="text-left hover:underline focus-visible:underline cursor-pointer">{book.title || t('unknownTitle')}</button>
                           </div>
                           <div className="text-slate-500">{book.author || t('unknownAuthor')}</div>
                           {book.translator && (
@@ -1195,6 +1198,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
       {editingBook && (
         <ManualBookModal
           initialData={editingBook}
+          readOnly={!canEdit(editingBook.libraryId)}
           shelfName={activeShelf?.name || ''}
           onSave={handleSaveEditedBook}
           onClose={() => setEditingBook(null)}

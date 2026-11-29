@@ -11,6 +11,7 @@ interface ManualBookModalProps {
   initialData?: Partial<Book>;
   shelfName: string;
   saving?: boolean;
+  readOnly?: boolean;
   saveError?: string;
   onSave: (bookData: {
     isbn: string;
@@ -35,6 +36,7 @@ export const ManualBookModal: React.FC<ManualBookModalProps> = ({
   initialData,
   shelfName,
   saving = false,
+  readOnly = false,
   saveError,
   onSave,
   onClose,
@@ -71,7 +73,7 @@ export const ManualBookModal: React.FC<ManualBookModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || readOnly) return;
     if (!title.trim()) {
       alert(t('fillTitleAlert'));
       return;
@@ -100,7 +102,7 @@ export const ManualBookModal: React.FC<ManualBookModalProps> = ({
             <BookPlus className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
             <div className="min-w-0">
               <h3 className="text-sm sm:text-lg font-bold text-slate-900 truncate">
-                {initialData ? t('manualModalEditTitle') : t('manualModalCreateTitle')}
+                {readOnly ? t('bookDetailTitle') : initialData ? t('manualModalEditTitle') : t('manualModalCreateTitle')}
               </h3>
               <p className="text-[11px] sm:text-xs text-slate-500 truncate">
                 {t('manualModalTargetShelf')}{' '}
@@ -119,6 +121,7 @@ export const ManualBookModal: React.FC<ManualBookModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-2 sm:space-y-3.5 mt-2.5 sm:mt-4">
+          <fieldset disabled={readOnly} className="min-w-0 space-y-2 sm:space-y-3.5">
           <div>
             <label className="block text-[11px] sm:text-xs font-semibold text-slate-700 mb-0.5 sm:mb-1">
               {t('formLabelBookTitle')} <span className="text-red-500">*</span>
@@ -357,6 +360,7 @@ export const ManualBookModal: React.FC<ManualBookModalProps> = ({
             </div>
           </div>
 
+          </fieldset>
           {saveError && <p role="alert" className="text-sm text-red-700">{saveError}</p>}
           <div className="flex justify-end gap-2 sm:gap-3 pt-1.5 sm:pt-2 border-t border-slate-100">
             <button
@@ -365,16 +369,16 @@ export const ManualBookModal: React.FC<ManualBookModalProps> = ({
               onClick={onClose}
               className="px-3 py-1.5 sm:px-4 sm:py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-medium rounded-lg transition cursor-pointer"
             >
-              {t('cancelBtn')}
+              {t(readOnly ? 'closeTooltip' : 'cancelBtn')}
             </button>
-            <button
+            {!readOnly && <button
               disabled={saving}
               type="submit"
               className="flex items-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 bg-indigo-600 hover:bg-indigo-700 text-on-accent text-xs sm:text-sm font-medium rounded-lg transition shadow-sm cursor-pointer"
             >
               <Save className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span>{t('saveBookBtn')}</span>
-            </button>
+            </button>}
           </div>
         </form>
       </div>

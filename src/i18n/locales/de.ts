@@ -124,7 +124,11 @@ export const de: Record<TranslationKey, string> = {
   coverOnlyBannerTitle: 'Für ISBN {isbn} wurde ein Cover gefunden.',
   errorProcessingIsbn: 'Fehler bei der ISBN-Verarbeitung.',
   bookSkippedMsg: 'Buch {isbn} wurde übersprungen. Sie können mit dem schnellen Scannen fortfahren.',
-  fastScanCompletedMsg: 'Schnelles Scannen abgeschlossen! Alle Bücher wurden erfolgreich gescannt.',
+  fastScanCompletedMsg: "Alle Bücher wurden gescannt und gespeichert",
+  fastScanContinue: "Zur Bibliothek",
+  scanGuideImage: "Beispiel eines ISBN-Barcodes",
+  scanGuideText: "Scannen Sie den Barcode des Buchs. Er befindet sich meist auf der Rückseite, kann aber auch auf einer Innenseite stehen. Achten Sie darauf, dass der gesamte Barcode im Kamerabild sichtbar ist. Wenn das Buch nur eine gedruckte Nummer hat, erkennt der Scanner sie nach einem Moment automatisch. Wenn das Buch keinen Code hat, können Sie es",
+  scanGuideManual: "manuell eingeben",
   rescanSkippedInstructions: 'Sie haben {count} übersprungene Bücher. Barcode eines übersprungenen Buches scannen, um Daten einzugeben.',
   quantityIncreasedMsg: 'Menge auf {qty} Stk. im Regal „{shelf}“ erhöht.',
   allSkippedSavedSuccess: 'Alle übersprungenen Bücher wurden erfolgreich ergänzt und gespeichert!',
@@ -291,6 +295,7 @@ export const de: Record<TranslationKey, string> = {
 
   // ManualBookModal
   manualModalEditTitle: 'Buchdaten bearbeiten',
+  bookDetailTitle: 'Buchdetails',
   manualModalCreateTitle: 'Manuelle Bucheingabe',
   manualModalTargetShelf: 'Zielregal:',
   saveBookBtn: 'Buch speichern',
