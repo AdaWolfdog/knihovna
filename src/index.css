@@ -671,3 +671,13 @@ body {
     gap: 0.875rem;
   }
 }
+
+@layer base {
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+}

@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { FolderInput } from 'lucide-react';
+import { useDatabase } from '../db/DatabaseContext';
+import type { LibraryDatabase } from '../db/db';
 import { useLanguage } from '../i18n';
 
 export interface MoveDestinationLibrary {
@@ -17,13 +19,19 @@ interface MoveLocationDialogProps {
   onClose: () => void;
 }
 
+type DestinationSelection = { libraryId: string; roomId: string; shelfId: string };
+const emptySelection: DestinationSelection = { libraryId: '', roomId: '', shelfId: '' };
+const lastDestinations = new WeakMap<LibraryDatabase, Partial<Record<'book' | 'shelf', DestinationSelection>>>();
+
 export function MoveLocationDialog({ kind, name, destinations, availableCopies = 1, onMove, onClose }: MoveLocationDialogProps) {
   const { t } = useLanguage();
+  const { db } = useDatabase();
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [libraryId, setLibraryId] = useState('');
-  const [roomId, setRoomId] = useState('');
-  const [shelfId, setShelfId] = useState('');
+  const [selection, setSelection] = useState(() =>
+    kind === 'room' ? emptySelection : lastDestinations.get(db)?.[kind] ?? emptySelection
+  );
+  const { libraryId, roomId, shelfId } = selection;
   const [quantityInput, setQuantityInput] = useState(String(availableCopies));
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -49,6 +57,9 @@ export function MoveLocationDialog({ kind, name, destinations, availableCopies =
     setFailed(false);
     try {
       await onMove(selectedLibrary.id, selectedRoom?.id, selectedShelf?.id, quantity);
+      if (kind !== 'room') {
+        lastDestinations.set(db, { ...lastDestinations.get(db), [kind]: selection });
+      }
       onClose();
     } catch (error) {
       console.error('Failed to move library location:', error);
@@ -99,11 +110,7 @@ export function MoveLocationDialog({ kind, name, destinations, availableCopies =
               <select
                 required
                 value={selectedLibrary ? libraryId : ''}
-                onChange={(event) => {
-                  setLibraryId(event.target.value);
-                  setRoomId('');
-                  setShelfId('');
-                }}
+                onChange={(event) => setSelection({ ...emptySelection, libraryId: event.target.value })}
                 disabled={saving}
                 className={selectClass}
               >
@@ -117,10 +124,7 @@ export function MoveLocationDialog({ kind, name, destinations, availableCopies =
                 <select
                   required
                   value={selectedRoom ? roomId : ''}
-                  onChange={(event) => {
-                    setRoomId(event.target.value);
-                    setShelfId('');
-                  }}
+                  onChange={(event) => setSelection({ libraryId, roomId: event.target.value, shelfId: '' })}
                   disabled={saving}
                   className={selectClass}
                 >
@@ -135,7 +139,7 @@ export function MoveLocationDialog({ kind, name, destinations, availableCopies =
                 <select
                   required
                   value={selectedShelf ? shelfId : ''}
-                  onChange={(event) => setShelfId(event.target.value)}
+                  onChange={(event) => setSelection({ libraryId, roomId, shelfId: event.target.value })}
                   disabled={saving}
                   className={selectClass}
                 >

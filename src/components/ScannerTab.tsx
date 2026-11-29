@@ -5,7 +5,7 @@ import { BrowserMultiFormatReader, BarcodeFormat, DecodeHintType } from '@zxing/
 import { getMissingBookDetails, lookupBookByIsbnDetailed, normalizeIsbn } from '../services/isbnService';
 import { isValidIsbnChecksum, recognizeIsbnFromSource } from '../services/isbnOcrService';
 import { type Book } from '../db/db';
-import { Camera, Search, CheckCircle, AlertCircle, RefreshCw, BookPlus, Zap, SkipForward, ArrowRight, Image as ImageIcon, RotateCcw, Edit3 } from 'lucide-react';
+import { Camera, Search, CheckCircle, AlertCircle, RefreshCw, BookPlus, Zap, SkipForward, ArrowRight, Image as ImageIcon, RotateCcw, Edit3, Info } from 'lucide-react';
 import { DuplicateModal } from './DuplicateModal';
 import { ManualBookModal } from './ManualBookModal';
 import { BookConfirmModal } from './BookConfirmModal';
@@ -21,6 +21,13 @@ const SCAN_GUIDE_KEY = 'knihovnik_scan_guide_seen';
 const BARCODE_GRACE_MS = 4000;
 const OCR_WARNING_MS = 4500;
 const FAST_SCAN_WARNING_MS = 30_000;
+
+const panelHelp = {
+  fast: { title: 'fastScanModeTitle', description: 'fastScanHelp' },
+  location: { title: 'targetScanLocation', description: 'targetScanHelp' },
+  recent: { title: 'recentScansHeading', description: 'recentScansHelp' },
+  manual: { title: 'manualIsbnHeading', description: 'manualIsbnHelp' },
+} as const;
 
 function hasCameraFrame(video: HTMLVideoElement | null): video is HTMLVideoElement {
   return Boolean(video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
@@ -40,6 +47,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 }) => {
   const { t } = useLanguage();
   const { db } = useDatabase();
+  const [openHelp, setOpenHelp] = useState<keyof typeof panelHelp | null>(null);
   const [shelfDetails, setShelfDetails] = useState<{
     shelfId: number;
     shelfName: string;
@@ -871,11 +879,24 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     }
   };
 
+  const helpButton = (panel: keyof typeof panelHelp) => (
+    <button
+      type="button"
+      aria-label={t('scannerPanelHelp', { panel: t(panelHelp[panel].title) })}
+      aria-haspopup="dialog"
+      onClick={() => setOpenHelp(panel)}
+      className="absolute right-1 top-0.5 grid size-11 place-items-center rounded-lg text-current hover:bg-current/10 focus-visible:ring-2 focus-visible:ring-current sm:right-2 sm:top-1"
+    >
+      <Info className="size-[18px]" aria-hidden="true" />
+    </button>
+  );
+
   return (
     <div className="max-w-4xl mx-auto px-4 py-2 sm:p-6 space-y-2 sm:space-y-6">
       {/* Target Shelf Banner */}
       {shelfDetails ? (
-        <div className="bg-emerald-600 text-on-accent p-2.5 sm:p-4 pr-12 sm:pr-4 rounded-xl sm:rounded-2xl shadow-md flex items-center justify-between">
+        <div className="relative bg-emerald-600 text-on-accent p-2.5 sm:p-4 pr-12 sm:pr-14 rounded-xl sm:rounded-2xl shadow-md flex items-center justify-between">
+          {helpButton('location')}
           <div>
             <span className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider block">
               {t('targetScanLocation')}
@@ -893,7 +914,8 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           </button>
         </div>
       ) : (
-        <div className="bg-amber-50 border-2 border-amber-400 p-4 rounded-2xl flex items-center justify-between">
+        <div className="relative bg-amber-50 border-2 border-amber-400 p-4 pr-12 sm:pr-14 rounded-2xl flex items-center justify-between">
+          {helpButton('location')}
           <div className="flex items-center gap-3">
             <AlertCircle className="w-6 h-6 text-amber-600 shrink-0" />
             <div>
@@ -915,11 +937,12 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       )}
 
       {/* Fast Scan Mode Toggle Banner */}
-      <div className={`sm:p-4 rounded-xl sm:rounded-2xl transition sm:shadow-sm ${
+      <div className={`relative pr-12 sm:p-4 sm:pr-14 rounded-xl sm:rounded-2xl transition sm:shadow-sm ${
         isFastScanMode
           ? 'p-2.5 border bg-amber-50 border-amber-300 text-amber-900 shadow-sm'
           : 'sm:border sm:bg-white sm:border-slate-200 text-slate-800'
       }`}>
+        {helpButton('fast')}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
           {!isFastScanMode ? (
             <>
@@ -1195,7 +1218,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       )}
 
       {showScanGuide && (
-        <ScannerDialog title={t('startScanningBtn')} onClose={() => setShowScanGuide(false)}>
+        <ScannerDialog title={t('scanGuideTitle')} onClose={() => setShowScanGuide(false)}>
           <img src={barcodeExample} alt={t('scanGuideImage')} className="mx-auto my-4 w-48 rounded-lg border border-slate-200" />
           <p className="text-sm leading-relaxed">
             {t('scanGuideText')}{' '}
@@ -1214,6 +1237,16 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
               rememberScanGuide();
               scanNow();
             }}>{t('startScanningBtn')}</button>
+          </div>
+        </ScannerDialog>
+      )}
+      {openHelp && (
+        <ScannerDialog title={t(panelHelp[openHelp].title)} onClose={() => setOpenHelp(null)}>
+          <p className="mt-3 text-sm leading-relaxed">{t(panelHelp[openHelp].description)}</p>
+          <div className="mt-4 flex justify-end">
+            <button type="button" className="rounded-lg border border-slate-200 px-3 py-2" onClick={() => setOpenHelp(null)}>
+              {t('closeTooltip')}
+            </button>
           </div>
         </ScannerDialog>
       )}
@@ -1322,10 +1355,11 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         </div>
 
         {/* Right: Manual ISBN / Ruční vložení */}
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col justify-between">
+        <div className="relative bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col justify-between">
+          {helpButton('manual')}
           <div>
-            <h3 className="text-base font-bold text-slate-800 mb-3 flex items-center gap-2">
-              <Search className="w-5 h-5 text-indigo-600" />
+            <h3 className="text-base font-bold text-slate-800 mb-3 pr-8 flex items-center gap-2">
+              <Search className="w-5 h-5 shrink-0 text-indigo-600" />
               {t('manualIsbnHeading')}
             </h3>
 
@@ -1392,8 +1426,9 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       )}
 
       {/* Recent Session Scans List */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
-        <h3 className="text-sm font-bold text-slate-800 mb-3">
+      <div className="relative bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        {helpButton('recent')}
+        <h3 className="text-sm font-bold text-slate-800 mb-3 pr-8">
           {t('recentScansHeading')} ({recentScans.length})
         </h3>
 
