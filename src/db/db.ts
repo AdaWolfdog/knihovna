@@ -122,23 +122,31 @@ export async function moveShelfToRoom(shelfId: number, roomId: number, libraryId
   });
 }
 
+type BookLocation = Pick<Book, 'libraryId' | 'roomId' | 'shelfId'>;
+
+async function validateBookDestination({ libraryId, roomId, shelfId }: BookLocation, database: LibraryDatabase) {
+  const shelf = await database.shelves.get(shelfId);
+  const room = await database.rooms.get(roomId);
+  if (shelf?.roomId !== roomId || shelf.libraryId !== libraryId
+    || room?.libraryId !== libraryId || !await database.libraries.get(libraryId)) {
+    throw new Error('The destination shelf changed');
+  }
+}
+
 export async function moveBookToShelf(
   bookId: number,
   sourceShelfId: number,
-  destination: Pick<Book, 'libraryId' | 'roomId' | 'shelfId'>,
+  destination: BookLocation,
   quantity: number,
   database = db,
 ) {
   const { libraryId, roomId, shelfId } = destination;
   await database.transaction('rw', [database.libraries, database.rooms, database.shelves, database.books], async () => {
     const book = await database.books.get(bookId);
-    const shelf = await database.shelves.get(shelfId);
-    const room = await database.rooms.get(roomId);
-    if (!book || book.shelfId !== sourceShelfId || shelfId === sourceShelfId
-      || shelf?.roomId !== roomId || shelf.libraryId !== libraryId
-      || room?.libraryId !== libraryId || !await database.libraries.get(libraryId)) {
-      throw new Error('The book location or destination shelf changed');
+    if (!book || book.shelfId !== sourceShelfId || shelfId === sourceShelfId) {
+      throw new Error('The book location changed');
     }
+    await validateBookDestination(destination, database);
 
     const availableCopies = book.quantity || 1;
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > availableCopies) {
@@ -150,6 +158,25 @@ export async function moveBookToShelf(
     } else {
       await database.books.update(bookId, { quantity: availableCopies - quantity });
       await database.books.add({ ...book, id: undefined, libraryId, roomId, shelfId, quantity });
+    }
+  });
+}
+
+export async function moveBooksToShelf(
+  selection: readonly Book[],
+  destination: BookLocation,
+  canEdit: (libraryId: number) => boolean,
+  database = db,
+) {
+  await database.transaction('rw', [database.libraries, database.rooms, database.shelves, database.books], async () => {
+    if (!canEdit(destination.libraryId)) throw new Error('The destination is no longer editable');
+    await validateBookDestination(destination, database);
+    for (const source of selection) {
+      const book = source.id === undefined ? undefined : await database.books.get(source.id);
+      if (!book || book.libraryId !== source.libraryId || book.shelfId !== source.shelfId || !canEdit(book.libraryId)) {
+        throw new Error('A selected book changed location or is no longer editable');
+      }
+      if (book.shelfId !== destination.shelfId) await database.books.update(book.id!, destination);
     }
   });
 }

@@ -45,10 +45,20 @@ it('switches between the table and the gallery while preserving the active filte
     expect(container.querySelectorAll('tbody tr')).toHaveLength(2);
 
     const search = container.querySelector<HTMLInputElement>('input[type="text"]')!;
+    expect(container.querySelector('label[for="book-list-search"]')).not.toBeNull();
+    expect(search.id).toBe('book-list-search');
+    for (const id of ['book-filter-libraries', 'book-filter-rooms', 'book-filter-shelves']) {
+      expect(container.querySelector(`label[for="${id}"]`)).not.toBeNull();
+      expect(container.querySelector(`#${id}`)).not.toBeNull();
+    }
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Čaj');
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(2);
+    const searchButton = [...container.querySelectorAll<HTMLButtonElement>('form button[type="submit"]')]
+      .find((button) => button.textContent === 'Hledat')!;
+    await act(async () => searchButton.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     await act(async () => gallery.click());
     expect(gallery.getAttribute('aria-pressed')).toBe('true');
     expect(container.querySelector('table')).toBeNull();

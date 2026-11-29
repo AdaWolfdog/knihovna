@@ -23,6 +23,7 @@ const OCR_WARNING_MS = 4500;
 const FAST_SCAN_WARNING_MS = 30_000;
 
 const panelHelp = {
+  camera: { title: 'scannerHelpTitle', description: 'scanGuideText' },
   fast: { title: 'fastScanModeTitle', description: 'fastScanHelp' },
   location: { title: 'targetScanLocation', description: 'targetScanHelp' },
   recent: { title: 'recentScansHeading', description: 'recentScansHelp' },
@@ -891,6 +892,19 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     </button>
   );
 
+  const scanInstructions = (onManualEntry: () => void) => (
+    <>
+      <img src={barcodeExample} alt={t('scanGuideImage')} className="mx-auto my-4 w-48 rounded-lg border border-slate-200" />
+      <p className="text-sm leading-relaxed">
+        {t('scanGuideText')}{' '}
+        <button type="button" onClick={onManualEntry} disabled={!activeShelfId}
+          className="font-semibold text-indigo-700 underline disabled:opacity-50">
+          {t('scanGuideManual')}
+        </button>.
+      </p>
+    </>
+  );
+
   return (
     <div className="max-w-4xl mx-auto px-4 py-2 sm:p-6 space-y-2 sm:space-y-6">
       {/* Target Shelf Banner */}
@@ -1219,15 +1233,11 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
       {showScanGuide && (
         <ScannerDialog title={t('scanGuideTitle')} onClose={() => setShowScanGuide(false)}>
-          <img src={barcodeExample} alt={t('scanGuideImage')} className="mx-auto my-4 w-48 rounded-lg border border-slate-200" />
-          <p className="text-sm leading-relaxed">
-            {t('scanGuideText')}{' '}
-            <button type="button" className="cursor-pointer font-semibold text-indigo-700 underline" onClick={() => {
-              rememberScanGuide();
-              setManualModalIsbn('');
-              setShowManualModal(true);
-            }}>{t('scanGuideManual')}</button>.
-          </p>
+          {scanInstructions(() => {
+            rememberScanGuide();
+            setManualModalIsbn('');
+            setShowManualModal(true);
+          })}
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             <button type="button" className="rounded-lg border border-slate-200 px-3 py-2" onClick={() => setShowScanGuide(false)}>
               {t('cancelBtn')}
@@ -1242,7 +1252,13 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       )}
       {openHelp && (
         <ScannerDialog title={t(panelHelp[openHelp].title)} onClose={() => setOpenHelp(null)}>
-          <p className="mt-3 text-sm leading-relaxed">{t(panelHelp[openHelp].description)}</p>
+          {openHelp === 'camera' ? scanInstructions(() => {
+            setOpenHelp(null);
+            setManualModalIsbn('');
+            setShowManualModal(true);
+          }) : (
+            <p className="mt-3 text-sm leading-relaxed">{t(panelHelp[openHelp].description)}</p>
+          )}
           <div className="mt-4 flex justify-end">
             <button type="button" className="rounded-lg border border-slate-200 px-3 py-2" onClick={() => setOpenHelp(null)}>
               {t('closeTooltip')}
@@ -1263,9 +1279,10 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       {/* Main Scanner Section */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-6">
         {/* Left: Camera Scanner Box */}
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col items-center text-center">
-          <h3 className="text-base font-bold text-slate-800 mb-3 flex items-center gap-2">
-            <Camera className="w-5 h-5 text-indigo-600" />
+        <div className="relative bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col items-center text-center">
+          {helpButton('camera')}
+          <h3 className="mx-8 text-base font-bold text-slate-800 mb-3 flex items-center gap-2">
+            <Camera className="w-5 h-5 shrink-0 text-indigo-600" />
             {t('cameraScannerHeading')}
           </h3>
 

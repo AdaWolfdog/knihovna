@@ -1,24 +1,26 @@
 import { useDatabase } from '../db/DatabaseContext';
-import { moveBookToShelf, type Book, type Library, type Room, type Shelf } from '../db/db';
+import { moveBookToShelf, moveBooksToShelf, type Book, type Library, type Room, type Shelf } from '../db/db';
 import { useLanguage } from '../i18n';
 import { MoveLocationDialog, type MoveDestinationLibrary } from './MoveLocationDialog';
 
-interface MoveBookDialogProps {
-  book: Book;
+type MoveBookDialogProps = {
   libraries: readonly Library[];
   rooms: readonly Room[];
   shelves: readonly Shelf[];
   onClose: () => void;
-}
+} & ({ book: Book; selection?: never } | { book?: never; selection: readonly Book[]; onMoved: () => void });
 
-export function MoveBookDialog({ book, libraries, rooms, shelves, onClose }: MoveBookDialogProps) {
+export function MoveBookDialog(props: MoveBookDialogProps) {
+  const { book, selection, libraries, rooms, shelves, onClose } = props;
   const { language, t } = useLanguage();
   const { db, canEdit } = useDatabase();
   const collator = new Intl.Collator(language === 'emoji' ? 'cs' : language, { numeric: true });
   const byName = (left: { name: string }, right: { name: string }) => collator.compare(left.name, right.name);
+  const firstSelectedShelf = selection?.[0]?.shelfId;
+  const sourceShelf = book?.shelfId ?? (selection?.every((item) => item.shelfId === firstSelectedShelf) ? firstSelectedShelf : undefined);
   const shelvesByRoom = new Map<number, { id: number; libraryId: number; name: string }[]>();
   for (const { id, libraryId, roomId, name } of shelves) {
-    if (id === undefined || id === book.shelfId) continue;
+    if (id === undefined || id === sourceShelf) continue;
     const item = { id, libraryId, name };
     const options = shelvesByRoom.get(roomId);
     if (options) options.push(item);
@@ -45,14 +47,22 @@ export function MoveBookDialog({ book, libraries, rooms, shelves, onClose }: Mov
   return (
     <MoveLocationDialog
       kind="book"
-      name={book.title || t('unknownTitle')}
+      title={selection ? t('bulkMove') : undefined}
+      name={selection ? t('bulkSelectedCount', { count: selection.length }) : book.title || t('unknownTitle')}
       destinations={destinations}
-      availableCopies={book.quantity || 1}
+      availableCopies={book?.quantity || 1}
       onMove={async (libraryId, roomId, shelfId, quantity) => {
-        if (book.id === undefined || roomId === undefined || shelfId === undefined) {
+        if (roomId === undefined || shelfId === undefined) {
           throw new Error('A destination shelf is required');
         }
-        await moveBookToShelf(book.id, book.shelfId, { libraryId, roomId, shelfId }, quantity, db);
+        const destination = { libraryId, roomId, shelfId };
+        if (selection) {
+          await moveBooksToShelf(selection, destination, canEdit, db);
+          props.onMoved();
+        } else {
+          if (book.id === undefined) throw new Error('A book is required');
+          await moveBookToShelf(book.id, book.shelfId, destination, quantity, db);
+        }
       }}
       onClose={onClose}
     />

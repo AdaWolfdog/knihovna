@@ -12,6 +12,7 @@ export interface MoveDestinationLibrary {
 
 interface MoveLocationDialogProps {
   kind: 'room' | 'shelf' | 'book';
+  title?: string;
   name: string;
   destinations: readonly MoveDestinationLibrary[];
   availableCopies?: number;
@@ -23,7 +24,7 @@ type DestinationSelection = { libraryId: string; roomId: string; shelfId: string
 const emptySelection: DestinationSelection = { libraryId: '', roomId: '', shelfId: '' };
 const lastDestinations = new WeakMap<LibraryDatabase, Partial<Record<'book' | 'shelf', DestinationSelection>>>();
 
-export function MoveLocationDialog({ kind, name, destinations, availableCopies = 1, onMove, onClose }: MoveLocationDialogProps) {
+export function MoveLocationDialog({ kind, title, name, destinations, availableCopies = 1, onMove, onClose }: MoveLocationDialogProps) {
   const { t } = useLanguage();
   const { db } = useDatabase();
   const id = useId();
@@ -81,7 +82,7 @@ export function MoveLocationDialog({ kind, name, destinations, availableCopies =
       <form onSubmit={submit} className="space-y-4">
         <h2 id={id} className="flex items-start gap-2 font-bold [overflow-wrap:anywhere]">
           <FolderInput className="mt-0.5 size-4 shrink-0 text-indigo-600" aria-hidden="true" />
-          <span>{t(titleKey[kind])} · {name}</span>
+          <span>{title ?? t(titleKey[kind])} · {name}</span>
         </h2>
         {destinations.length ? (
           <div className="space-y-3">

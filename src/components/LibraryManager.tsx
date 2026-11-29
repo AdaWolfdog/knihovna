@@ -10,6 +10,7 @@ import { MoveLocationDialog, type MoveDestinationLibrary } from './MoveLocationD
 import type { BookSortDirection } from '../services/bookSort';
 import { BookGallery } from './BookGallery';
 import { BookViewToolbar } from './BookViewToolbar';
+import { BookActionsHelpButton, SectionHelpButton } from './BookActionsHelp';
 import { useBookView } from './useBookView';
 import { useMobileLandscapeTable } from './useMobileLandscapeTable';
 import { DEFAULT_LIBRARY_COLOR, LIBRARY_COLORS } from './libraryColors';
@@ -989,8 +990,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
 
       {/* DEDICATED SECTION: Knihy v aktivní polici */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200" data-testid="shelf-books-section">
-        <div className="rounded-t-2xl p-4 sm:p-5 border-b border-slate-100 bg-gradient-to-r from-slate-50 to-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
+        <div className="relative rounded-t-2xl p-4 sm:p-5 border-b border-slate-100 bg-gradient-to-r from-slate-50 to-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0 pr-10 sm:pr-0">
             <div className="flex items-center gap-2">
               <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg">
                 <BookOpen className="w-5 h-5" />
@@ -1020,7 +1021,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
           </div>
 
           {activeShelf && canEdit(activeShelf.libraryId) && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 sm:mr-10">
               <button
                 onClick={() => onSelectShelfForScanning(activeShelf.id!)}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-on-accent rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer"
@@ -1030,11 +1031,14 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
               </button>
             </div>
           )}
+          <div className="absolute right-3 top-3">
+            <SectionHelpButton titleKey="shelfBooksSectionTitle" helpKey="shelfBooksHelp" />
+          </div>
         </div>
 
         {activeShelf && (
           <div className="border-b border-slate-100 px-4 py-3 sm:px-5">
-            <BookViewToolbar {...bookView} />
+            <BookViewToolbar {...bookView} afterSort={<BookActionsHelpButton />} />
           </div>
         )}
 

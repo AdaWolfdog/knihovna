@@ -13,9 +13,10 @@ interface BookGalleryProps {
   renderBookActions: (book: Book) => ReactNode;
   onBookTitleClick?: (book: Book) => void;
   canEditBook?: (book: Book) => boolean;
+  renderSelection?: (book: Book) => ReactNode;
 }
 
-export function BookGallery({ sortedBooks, isMobileLandscapeTable, getLibraryColor, renderBookActions, onBookTitleClick, canEditBook }: BookGalleryProps) {
+export function BookGallery({ sortedBooks, isMobileLandscapeTable, getLibraryColor, renderBookActions, onBookTitleClick, canEditBook, renderSelection }: BookGalleryProps) {
   const { t } = useLanguage();
 
   return (
@@ -42,6 +43,7 @@ export function BookGallery({ sortedBooks, isMobileLandscapeTable, getLibraryCol
             <div className="flex grow flex-col gap-2 p-2.5 sm:p-3">
               <div>
                 <h3 className="flex items-start gap-1.5 text-sm font-bold text-slate-900">
+                  {renderSelection?.(book)}
                   <BookOpen className="mt-0.5 size-4 shrink-0" style={{ color }} aria-hidden="true" />
                   {onBookTitleClick ? (
                     <button type="button" onClick={() => onBookTitleClick(book)} title={t(canEditBook?.(book) ? 'editBookTooltip' : 'bookDetailTitle')} className="min-w-0 text-left [overflow-wrap:anywhere] hover:underline focus-visible:underline cursor-pointer">{title}</button>
