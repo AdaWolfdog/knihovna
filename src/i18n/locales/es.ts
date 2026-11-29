@@ -200,7 +200,7 @@ export const es: Record<TranslationKey, string> = {
   thYearEdition: 'Año / Edición',
   thEditionIsbnLandscape: 'Edición e ISBN',
   thActions: 'Acciones',
-  thLocation: 'Ubicación (Biblioteca / Sala / Estante)',
+  thLocation: 'Ubicación',
   thLocationLandscape: 'Ubicación',
   noGenre: 'Sin género',
   translationPrefix: 'Traducción:',

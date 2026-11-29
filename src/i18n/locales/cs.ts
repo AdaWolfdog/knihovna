@@ -198,7 +198,7 @@ export const cs = {
   thYearEdition: 'Rok / Vydání',
   thEditionIsbnLandscape: 'Vydání a ISBN',
   thActions: 'Akce',
-  thLocation: 'Umístění (Knihovna / Místnost / Police)',
+  thLocation: 'Umístění',
   thLocationLandscape: 'Umístění',
   noGenre: 'Bez žánru',
   translationPrefix: 'Překlad:',

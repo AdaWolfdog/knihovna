@@ -128,6 +128,7 @@ export const BookListTab: React.FC = () => {
 
   const renderBookActions = (book: Book) => !canEdit(book.libraryId) ? null : (
     <BookActions
+      layout={isMobileLandscapeTable ? 'flow' : 'pairs'}
       book={book}
       onMove={book.id === undefined ? undefined : () => setMovingBook(book)}
       onEdit={() => setEditingBook(book)}

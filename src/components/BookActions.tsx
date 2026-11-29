@@ -8,6 +8,7 @@ import { getMissingBookDetails, lookupBookByIsbnDetailed, normalizeIsbn, toIsbn1
 
 interface BookActionsProps {
   book: Book;
+  layout?: 'row' | 'pairs' | 'flow';
   onMove?: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -15,7 +16,7 @@ interface BookActionsProps {
 
 const editClassName = 'rounded-lg p-1.5 text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-600 cursor-pointer';
 
-export function BookActions({ book, onMove, onEdit, onDelete }: BookActionsProps) {
+export function BookActions({ book, layout = 'pairs', onMove, onEdit, onDelete }: BookActionsProps) {
   const { db, canEdit } = useDatabase();
   const { t } = useLanguage();
   const [loading, setLoading] = useState(false);
@@ -62,7 +63,9 @@ export function BookActions({ book, onMove, onEdit, onDelete }: BookActionsProps
 
   return (
     <div className="flex min-w-0 flex-col items-end gap-1">
-      <div className="flex flex-wrap items-center justify-end gap-1">
+      <div className={layout === 'row'
+        ? 'flex flex-nowrap items-center justify-end sm:gap-1 [&>button]:shrink-0'
+        : `flex flex-wrap items-center justify-end gap-1 ${layout === 'pairs' ? 'sm:grid sm:grid-cols-2' : ''}`}>
         {canRefresh && (
           <button
             type="button"

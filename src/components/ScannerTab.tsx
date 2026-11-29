@@ -60,6 +60,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error' | 'info';
     text: string;
+    camera?: true;
   } | null>(null);
 
   // Recent scans in current session
@@ -198,6 +199,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const stopCamera = () => {
     cameraSessionRef.current += 1;
     readingSinceRef.current = null;
+    setStatusMessage((current) => current?.camera ? null : current);
     if (fastSuccessTimeoutRef.current !== null) {
       clearTimeout(fastSuccessTimeoutRef.current);
       fastSuccessTimeoutRef.current = null;
@@ -362,7 +364,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
       setIsScanning(true);
       setHasScannerError(false);
-      setStatusMessage({ type: 'info', text: t('cameraStarting') });
+      setStatusMessage({ type: 'info', camera: true, text: t('cameraStarting') });
 
       if (ocrIntervalRef.current) {
         clearInterval(ocrIntervalRef.current);
@@ -464,7 +466,9 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         }
       }
 
-      setStatusMessage({ type: 'info', text: t('cameraActiveTip') });
+      if (session === cameraSessionRef.current) {
+        setStatusMessage({ type: 'info', camera: true, text: t('cameraActiveTip') });
+      }
     } catch (err: any) {
       if (session !== cameraSessionRef.current) return;
       console.error('Error starting camera:', err);

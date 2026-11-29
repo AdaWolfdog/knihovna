@@ -400,6 +400,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
 
   const renderBookActions = (book: Book) => (
     <BookActions
+      layout="row"
       book={book}
       onMove={book.id === undefined ? undefined : () => setMovingBook(book)}
       onEdit={() => setEditingBook(book)}
@@ -423,8 +424,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* COLUMN 1: Virtuální knihovny */}
-        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col">
-          <div className="relative mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <div className="library-location-panel bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col">
+          <div className="library-location-header relative mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <h3 className="flex min-w-0 items-center gap-2 font-semibold text-slate-800">
               <LibraryIcon className="size-5 shrink-0 text-indigo-600" />
               <span className="min-w-0 [overflow-wrap:anywhere]">{t('col1Title')}</span>
@@ -573,7 +574,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                   <React.Fragment key={lib.id}>
                   <div
                     onClick={() => selectLibrary(lib)}
-                    className={`flex items-center justify-between p-2.5 rounded-lg text-sm cursor-pointer transition ${
+                    className={`library-location-row flex items-center justify-between p-2.5 rounded-lg text-sm cursor-pointer transition ${
                       isSelected
                         ? 'bg-indigo-50 border border-indigo-300 text-indigo-900 font-medium'
                         : 'hover:bg-slate-50 text-slate-700'
@@ -651,8 +652,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
         </div>
 
         {/* COLUMN 2: Místnosti */}
-        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col">
-          <div className="relative mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <div className="library-location-panel bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col">
+          <div className="library-location-header relative mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <h3 className="flex min-w-0 items-center gap-2 font-semibold text-slate-800">
               <Folder className="size-5 shrink-0 text-indigo-600" />
               <span className="min-w-0 [overflow-wrap:anywhere]">{t('col2Title')}</span>
@@ -746,7 +747,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                   <div
                     key={room.id}
                     onClick={() => selectRoom(room)}
-                    className={`flex items-center justify-between p-2.5 rounded-lg text-sm cursor-pointer transition ${
+                    className={`library-location-row flex items-center justify-between p-2.5 rounded-lg text-sm cursor-pointer transition ${
                       isSelected
                         ? 'bg-indigo-50 border border-indigo-300 text-indigo-900 font-medium'
                         : 'hover:bg-slate-50 text-slate-700'
@@ -804,8 +805,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
         </div>
 
         {/* COLUMN 3: Police */}
-        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col">
-          <div className="relative mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <div className="library-location-panel bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col">
+          <div className="library-location-header relative mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <h3 className="flex min-w-0 items-center gap-2 font-semibold text-slate-800">
               <BookmarkCheck className="size-5 shrink-0 text-indigo-600" />
               <span className="min-w-0 [overflow-wrap:anywhere]">{t('col3Title')}</span>
