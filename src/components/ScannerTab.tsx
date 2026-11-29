@@ -961,7 +961,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
               {/* Mobile button */}
               <button
                 onClick={enableFastScanning}
-                className="w-full sm:hidden py-2.5 px-4 bg-amber-500 hover:bg-amber-400 text-on-warning font-bold text-xs rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full min-h-12 sm:hidden py-2.5 px-4 bg-amber-500 hover:bg-amber-400 text-on-warning font-bold text-xs rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Zap className="w-4 h-4 fill-current" />
                 <span>{t('fastScanModeTitle')}</span>
