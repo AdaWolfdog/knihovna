@@ -1044,7 +1044,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
         </div>
 
         {activeShelf && (
-          <div className="border-b border-slate-100 px-4 py-3 sm:px-5">
+          <div className="border-b border-slate-100 py-3 pl-4 pr-3 sm:pl-5">
             <BookViewToolbar {...bookView} afterView={<BookActionsHelpButton />} />
           </div>
         )}
