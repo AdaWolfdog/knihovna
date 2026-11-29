@@ -25,7 +25,7 @@ interface CloudLibraryPanelProps {
   user: User;
   onSessionChange: (session: CloudSession | null) => void;
   onSyncStatus: (status: SyncStatus) => void;
-  setSignOutGuard: (guard: () => boolean) => void;
+  setSignOutGuard: (guard: (silent?: boolean) => boolean) => void;
 }
 
 export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSignOutGuard }: CloudLibraryPanelProps) {
@@ -101,9 +101,9 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
       event.preventDefault();
       event.returnValue = true;
     }
-    setSignOutGuard(() => {
+    setSignOutGuard((silent) => {
       if (!sessionRef.current?.hasChanges() && !pending) return true;
-      setMessage('cloudUnsaved');
+      if (!silent) setMessage('cloudUnsaved');
       return false;
     });
     window.addEventListener('beforeunload', unload);

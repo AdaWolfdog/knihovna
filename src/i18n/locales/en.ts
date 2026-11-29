@@ -20,6 +20,7 @@ export const en: Record<TranslationKey, string> = {
   accountRegister: "Create account",
   accountReset: "Reset password",
   accountLogin: "Sign in",
+  accountRemember: 'Stay signed in',
   accountForgot: "Forgot password",
   accountBack: "Back to sign-in",
   accountResetSent: "If the account exists, you’ll receive a password reset email.",

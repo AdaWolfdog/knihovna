@@ -12,6 +12,7 @@ export function AccountForm({ initialMode = 'login', onBack }: {
   const [mode, setMode] = useState(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<TranslationKey>();
   const id = useId();
@@ -35,7 +36,7 @@ export function AccountForm({ initialMode = 'login', onBack }: {
         await resetPassword(email);
         setMessage('accountResetSent');
       } else {
-        await (mode === 'register' ? registerAccount(email, password) : logIn(email, password));
+        await (mode === 'register' ? registerAccount(email, password, remember) : logIn(email, password, remember));
       }
       setPassword('');
     } catch {
@@ -63,6 +64,13 @@ export function AccountForm({ initialMode = 'login', onBack }: {
             autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
             value={password} minLength={mode === 'register' ? 6 : undefined} required
             onChange={(event) => setPassword(event.target.value)} />
+        </label>
+      )}
+      {mode !== 'reset' && (
+        <label className="flex min-h-8 items-center gap-2">
+          <input type="checkbox" className="size-4 accent-indigo-600" checked={remember}
+            onChange={(event) => setRemember(event.target.checked)} />
+          {t('accountRemember')}
         </label>
       )}
       <button className="min-h-11 rounded-lg bg-indigo-600 px-3 py-2 font-medium text-on-accent disabled:opacity-50" type="submit" disabled={pending}>

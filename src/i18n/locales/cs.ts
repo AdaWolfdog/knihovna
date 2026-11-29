@@ -18,6 +18,7 @@ export const cs = {
   accountRegister: "Založit účet",
   accountReset: "Obnovit heslo",
   accountLogin: "Přihlásit se",
+  accountRemember: 'Zůstat přihlášen',
   accountForgot: "Zapomenuté heslo",
   accountBack: "Zpět k přihlášení",
   accountResetSent: "Pokud účet existuje, přijde ti e-mail pro obnovu hesla.",

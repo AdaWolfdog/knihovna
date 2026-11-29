@@ -1,8 +1,9 @@
+import { acceptWelcome, needsWelcome } from './firebase/accountSession';
 import type { User } from 'firebase/auth';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { DatabaseContext, useDatabase } from './db/DatabaseContext';
 import type { CloudSession, SyncStatus } from './firebase/cloudWorkspace';
-import { lazy, Suspense, useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './db/db';
 import { Header } from './components/Header';
@@ -53,7 +54,7 @@ function LibraryContent({ tab, setActiveTab }: { tab: Tab; setActiveTab: (tab: T
   );
 }
 
-function AppContent({ user }: { user: User | null | undefined }) {
+function AppContent({ user, signOutGuard }: { user: User | null; signOutGuard: { current: (silent?: boolean) => boolean } }) {
   const [activeTab, setActiveTabState] = useState(readActiveTab);
   const [session, setSession] = useState<CloudSession | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('ready');
@@ -85,7 +86,7 @@ function AppContent({ user }: { user: User | null | undefined }) {
     <div className="app-shell min-h-screen supports-[height:100dvh]:min-h-dvh bg-slate-100 flex flex-col app-font">
       <Header activeTab={activeTab} setActiveTab={setActiveTab} account={
         <Suspense fallback={null}>
-          <AccountPanel user={user} onSessionChange={setSession} onSyncStatus={setSyncStatus} />
+          <AccountPanel signOutGuard={signOutGuard} user={user} onSessionChange={setSession} onSyncStatus={setSyncStatus} />
         </Suspense>
       } />
 
@@ -128,8 +129,10 @@ function rememberEntry() {
 function AppEntry() {
   const { t } = useLanguage();
   const [user, setUser] = useState<User | null | undefined>();
+  const signOutGuard = useRef<(silent?: boolean) => boolean>(() => true);
   const [canEnter, setCanEnter] = useState<boolean | undefined>(() => {
     try {
+      if (needsWelcome()) return false;
       return localStorage.getItem(WELCOME_SEEN_KEY) === '1' ? true : undefined;
     } catch {
       return undefined;
@@ -141,14 +144,14 @@ function AppEntry() {
     let stop: (() => void) | undefined;
     void import('./firebase/auth').then(({ watchAccount }) => {
       if (!active) return;
-      stop = watchAccount((next) => {
+      stop = watchAccount((next, showWelcome) => {
         if (!active) return;
         if (next) {
           rememberEntry();
           setCanEnter(true);
-        }
+        } else if (showWelcome) setCanEnter(false);
         setUser(next);
-      });
+      }, () => signOutGuard.current(true));
     }).catch(() => {
       if (active) setUser(null);
     });
@@ -163,19 +166,21 @@ function AppEntry() {
     let active = true;
     // Installations that already have a local library have been opened before.
     void db.libraries.count().then((count) => {
-      if (active) setCanEnter(count > 0);
+      if (active) setCanEnter(!needsWelcome() && count > 0);
     }).catch(() => {
       if (active) setCanEnter(false);
     });
     return () => { active = false; };
   }, [canEnter]);
 
-  if (canEnter || user) return <AppContent user={user} />;
-  if (user === undefined || canEnter === undefined) {
+  if (user === undefined || (!user && canEnter === undefined)) {
     return <main className="welcome-screen"><p role="status">{t('accountLoading')}</p></main>;
   }
 
+  if (canEnter || user) return <AppContent user={user} signOutGuard={signOutGuard} />;
+
   return <WelcomeScreen onContinue={() => {
+    acceptWelcome();
     rememberEntry();
     setCanEnter(true);
   }} />;

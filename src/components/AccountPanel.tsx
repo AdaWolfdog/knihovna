@@ -10,14 +10,14 @@ const CloudLibraryPanel = lazy(() => import('./CloudLibraryPanel')
   .then(({ CloudLibraryPanel }) => ({ default: CloudLibraryPanel })));
 
 interface AccountPanelProps {
+  signOutGuard: { current: (silent?: boolean) => boolean };
   user: User | null | undefined;
   onSessionChange: (session: CloudSession | null) => void;
   onSyncStatus: (status: SyncStatus) => void;
 }
 
-export function AccountPanel({ user, onSessionChange, onSyncStatus }: AccountPanelProps) {
-  const beforeSignOut = useRef<() => boolean>(() => true);
-  const setSignOutGuard = useCallback((guard: () => boolean) => { beforeSignOut.current = guard; }, []);
+export function AccountPanel({ user, signOutGuard, onSessionChange, onSyncStatus }: AccountPanelProps) {
+  const setSignOutGuard = useCallback((guard: (silent?: boolean) => boolean) => { signOutGuard.current = guard; }, [signOutGuard]);
   const { t } = useLanguage();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -34,7 +34,7 @@ export function AccountPanel({ user, onSessionChange, onSyncStatus }: AccountPan
   }, []);
 
   async function disconnect() {
-    if (!beforeSignOut.current()) return;
+    if (!signOutGuard.current()) return;
     setPending(true);
     setFailed(false);
     try {

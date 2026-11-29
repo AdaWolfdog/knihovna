@@ -1,5 +1,7 @@
+import { beginAccountSession, monitorAccountSession, needsWelcome } from './accountSession';
 import { initializeApp } from 'firebase/app';
 import {
+  beforeAuthStateChanged,
   createUserWithEmailAndPassword,
   getAuth,
   onAuthStateChanged,
@@ -21,16 +23,39 @@ export const app = initializeApp({
 
 const auth = getAuth(app);
 
-export function watchAccount(onChange: (user: User | null) => void) {
-  return onAuthStateChanged(auth, onChange);
+export function watchAccount(onChange: (user: User | null, showWelcome: boolean) => void, canExpire: () => boolean) {
+  let stopMonitoring: (() => void) | undefined;
+  const unsubscribe = onAuthStateChanged(auth, (user) => {
+    stopMonitoring?.();
+    if (!user) {
+      onChange(null, needsWelcome());
+      return;
+    }
+    stopMonitoring = monitorAccountSession(user.uid, canExpire, () => signOut(auth), () => onChange(user, false));
+  });
+  return () => {
+    unsubscribe();
+    stopMonitoring?.();
+  };
 }
 
-export async function registerAccount(email: string, password: string) {
-  await createUserWithEmailAndPassword(auth, email.trim(), password);
+async function authenticate(remember: boolean, operation: () => Promise<unknown>) {
+  const unsubscribe = beforeAuthStateChanged(auth, (user) => {
+    if (user) beginAccountSession(user.uid, remember);
+  });
+  try {
+    await operation();
+  } finally {
+    unsubscribe();
+  }
 }
 
-export async function logIn(email: string, password: string) {
-  await signInWithEmailAndPassword(auth, email.trim(), password);
+export function registerAccount(email: string, password: string, remember: boolean) {
+  return authenticate(remember, () => createUserWithEmailAndPassword(auth, email.trim(), password));
+}
+
+export function logIn(email: string, password: string, remember: boolean) {
+  return authenticate(remember, () => signInWithEmailAndPassword(auth, email.trim(), password));
 }
 
 export function logOut() {
