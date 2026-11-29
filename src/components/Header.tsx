@@ -1,5 +1,6 @@
 import type React from 'react';
-import { QrCode, Library as LibraryIcon, BookOpen, Download, Globe } from 'lucide-react';
+import { QrCode, Library as LibraryIcon, Download, Globe } from 'lucide-react';
+import { BrandMark } from './BrandMark';
 import { useLanguage, LANGUAGES, type Language } from '../i18n';
 import { FontSelect } from './FontSelect';
 import { ThemeSelect } from './ThemeSelect';
@@ -25,7 +26,7 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="app-header-top-row flex min-w-0 items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
               <div className="p-2 bg-indigo-600 rounded-lg shrink-0">
-                <BookOpen className="w-5 h-5 sm:w-6 sm:h-6 text-on-accent" />
+                <BrandMark className="w-5 h-5 sm:w-6 sm:h-6 text-on-accent" />
               </div>
               <h1 className="min-w-0 shrink-0 text-lg sm:text-xl font-bold tracking-tight text-chrome-text my-0 leading-tight truncate">
                 {t('appTitle')}

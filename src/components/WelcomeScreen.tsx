@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { BookOpen, ChevronRight, LogIn, Smartphone, TriangleAlert, UserPlus } from 'lucide-react';
+import { ChevronRight, LogIn, Smartphone, TriangleAlert, UserPlus } from 'lucide-react';
+import { BrandMark } from './BrandMark';
 import { useLanguage } from '../i18n';
 import './WelcomeScreen.css';
 
@@ -31,7 +32,7 @@ export function WelcomeScreen({ onContinue }: { onContinue: () => void }) {
     <main className="welcome-screen">
       <div className="welcome-book">
         <header className="welcome-brand">
-          <span className="welcome-logo"><BookOpen aria-hidden="true" /></span>
+          <span className="welcome-logo"><BrandMark /></span>
           <h1>{t('appTitle')}</h1>
           <p>{t('welcomeDescription')}</p>
         </header>
