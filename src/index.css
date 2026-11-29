@@ -612,8 +612,22 @@ body {
     justify-content: flex-end;
   }
 
+  .library-location-row {
+    flex-wrap: nowrap;
+  }
+
+  .library-location-row > div:last-child {
+    flex-wrap: wrap;
+  }
+
   .library-location-header h3 {
     font-size: 0.9375rem;
     white-space: nowrap;
+  }
+}
+
+@media (orientation: landscape) and (pointer: coarse) and (48rem <= width <= 88rem) {
+  .library-location-grid {
+    gap: 0.875rem;
   }
 }

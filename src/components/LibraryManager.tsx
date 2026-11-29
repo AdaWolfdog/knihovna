@@ -422,7 +422,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="library-location-grid grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* COLUMN 1: Virtuální knihovny */}
         <div className="library-location-panel bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col">
           <div className="library-location-header relative mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -899,7 +899,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                 return (
                   <div
                     key={shelf.id}
-                    className={`flex flex-wrap items-center justify-between gap-1 p-2.5 rounded-lg text-sm transition ${
+                    className={`library-location-row flex flex-wrap items-center justify-between gap-1 p-2.5 rounded-lg text-sm transition ${
                       isActive
                         ? 'bg-emerald-50 border-2 border-emerald-500 text-emerald-900 font-semibold'
                         : 'bg-slate-50 border border-slate-200 text-slate-700 hover:bg-slate-100'
