@@ -5,6 +5,7 @@ import { BookCoverImage } from './BookCoverImage';
 import { attachStickyBookTable } from './stickyBookTable';
 import { BookActions } from './BookActions';
 import { MoveBookDialog } from './MoveBookDialog';
+import { BookActionSuccess, type BookSuccessMessage } from './BookActionSuccess';
 import { SortMenu } from './BookSortMenu';
 import { MoveLocationDialog, type MoveDestinationLibrary } from './MoveLocationDialog';
 import type { BookSortDirection } from '../services/bookSort';
@@ -17,7 +18,7 @@ import { DEFAULT_LIBRARY_COLOR, LIBRARY_COLORS } from './libraryColors';
 import { BookQuantityControl } from './BookQuantityControl';
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { moveRoomToLibrary, moveShelfToRoom, type Book, type Library, type Room, type Shelf } from '../db/db';
+import { deleteBook, moveRoomToLibrary, moveShelfToRoom, type Book, type Library, type Room, type Shelf } from '../db/db';
 import { Plus, Share2, Trash2, Edit3, Check, X, FolderInput, Library as LibraryIcon, Folder, BookmarkCheck, ChevronRight, Eye, BookOpen, Image as ImageIcon, Smartphone } from 'lucide-react';
 import { ManualBookModal } from './ManualBookModal';
 import { useLanguage } from '../i18n';
@@ -81,6 +82,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   // Book edit state
   const [editingBook, setEditingBook] = useState<Book | null>(null);
   const [movingBook, setMovingBook] = useState<Book | null>(null);
+  const [bookSuccess, setBookSuccess] = useState<BookSuccessMessage | null>(null);
+  const showBookDeleted = () => setBookSuccess('bookDeleteSuccess');
   const [movingLocation, setMovingLocation] = useState<MoveLocation | null>(null);
   const [locationSort, setLocationSort] = useState<Partial<Record<LocationGroup, LocationSort>>>({});
   const locationCollator = useMemo(() => new Intl.Collator(language === 'emoji' ? 'cs' : language, { numeric: true }), [language]);
@@ -364,8 +367,12 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
 
   // Book actions in shelf
   const handleDeleteBook = async (id: number) => {
-    if (confirm(t('confirmDeleteBook'))) {
-      await db.books.delete(id);
+    if (!confirm(t('confirmDeleteBook'))) return;
+    try {
+      if (await deleteBook(id, canEdit, db)) showBookDeleted();
+    } catch (error) {
+      console.error('Failed to delete the book:', error);
+      alert(t('dbSaveError'));
     }
   };
 
@@ -1038,7 +1045,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
 
         {activeShelf && (
           <div className="border-b border-slate-100 px-4 py-3 sm:px-5">
-            <BookViewToolbar {...bookView} afterSort={<BookActionsHelpButton />} />
+            <BookViewToolbar {...bookView} afterView={<BookActionsHelpButton />} />
           </div>
         )}
 
@@ -1060,6 +1067,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
               renderBookActions={renderBookActions}
               onBookTitleClick={setEditingBook}
               canEditBook={(book) => canEdit(book.libraryId)}
+              onBookDeleted={showBookDeleted}
             />
           </div>
         ) : (
@@ -1100,10 +1108,10 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                     const actionsCell = (
                       <td key="actions" className="p-3 text-right">
                         <div className="flex flex-col items-end gap-1.5">
-                          <BookQuantityControl book={book} compact="portrait" />
+                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} compact="portrait" />
 
                           {renderBookActions(book)}
-                          <BookQuantityControl book={book} compact="landscape" />
+                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} compact="landscape" />
                         </div>
                       </td>
                     );
@@ -1157,7 +1165,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                           {book.isbn || <span className="text-slate-400 italic">{t('noIsbnText')}</span>}
                         </td>
                         <td className="p-3 text-center mobile-portrait-hidden mobile-landscape-hidden">
-                          <BookQuantityControl book={book} />
+                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} />
                         </td>
                         <td className="p-3 mobile-portrait-hidden">
                           <div>{book.publishedYear || '-'}</div>
@@ -1195,9 +1203,12 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
           libraries={libraries}
           rooms={rooms}
           shelves={shelves}
+          onMoved={() => setBookSuccess('bookMoveSuccess')}
           onClose={() => setMovingBook(null)}
         />
       )}
+
+      {bookSuccess && <BookActionSuccess message={bookSuccess} onClose={() => setBookSuccess(null)} />}
 
       {/* EDIT BOOK MODAL */}
       {editingBook && (

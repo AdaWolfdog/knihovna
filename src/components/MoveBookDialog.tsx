@@ -8,7 +8,8 @@ type MoveBookDialogProps = {
   rooms: readonly Room[];
   shelves: readonly Shelf[];
   onClose: () => void;
-} & ({ book: Book; selection?: never } | { book?: never; selection: readonly Book[]; onMoved: () => void });
+  onMoved: () => void;
+} & ({ book: Book; selection?: never } | { book?: never; selection: readonly Book[] });
 
 export function MoveBookDialog(props: MoveBookDialogProps) {
   const { book, selection, libraries, rooms, shelves, onClose } = props;
@@ -58,11 +59,11 @@ export function MoveBookDialog(props: MoveBookDialogProps) {
         const destination = { libraryId, roomId, shelfId };
         if (selection) {
           await moveBooksToShelf(selection, destination, canEdit, db);
-          props.onMoved();
         } else {
           if (book.id === undefined) throw new Error('A book is required');
           await moveBookToShelf(book.id, book.shelfId, destination, quantity, db);
         }
+        props.onMoved();
       }}
       onClose={onClose}
     />

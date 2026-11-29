@@ -1251,7 +1251,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         </ScannerDialog>
       )}
       {openHelp && (
-        <ScannerDialog title={t(panelHelp[openHelp].title)} onClose={() => setOpenHelp(null)}>
+        <ScannerDialog title={t(panelHelp[openHelp].title)} onClose={() => setOpenHelp(null)} dismissOnBackdrop>
           {openHelp === 'camera' ? scanInstructions(() => {
             setOpenHelp(null);
             setManualModalIsbn('');

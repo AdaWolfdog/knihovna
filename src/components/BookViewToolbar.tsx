@@ -5,24 +5,21 @@ import { BookSortMenu } from './BookSortMenu';
 import type { useBookView } from './useBookView';
 
 type BookViewToolbarProps = Omit<ReturnType<typeof useBookView>, 'sortedBooks'> & {
-  afterSort?: ReactNode;
+  afterView?: ReactNode;
   beforeView?: ReactNode;
 };
 
-export function BookViewToolbar({ view, setView, sortCriterion, setSortCriterion, sortDirection, setSortDirection, afterSort, beforeView }: BookViewToolbarProps) {
+export function BookViewToolbar({ view, setView, sortCriterion, setSortCriterion, sortDirection, setSortDirection, afterView, beforeView }: BookViewToolbarProps) {
   const { t } = useLanguage();
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex items-center gap-2">
-        <BookSortMenu
-          criterion={sortCriterion}
-          direction={sortDirection}
-          onCriterionChange={setSortCriterion}
-          onDirectionChange={setSortDirection}
-        />
-        {afterSort}
-      </div>
+      <BookSortMenu
+        criterion={sortCriterion}
+        direction={sortDirection}
+        onCriterionChange={setSortCriterion}
+        onDirectionChange={setSortDirection}
+      />
       <div className="ml-auto flex items-center gap-2">
         {beforeView}
         <div role="group" aria-label={t('bookViewLabel')} className="flex shrink-0 gap-1.5">
@@ -45,6 +42,7 @@ export function BookViewToolbar({ view, setView, sortCriterion, setSortCriterion
             </button>
           ))}
         </div>
+        {afterView}
       </div>
     </div>
   );

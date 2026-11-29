@@ -14,9 +14,10 @@ interface BookGalleryProps {
   onBookTitleClick?: (book: Book) => void;
   canEditBook?: (book: Book) => boolean;
   renderSelection?: (book: Book) => ReactNode;
+  onBookDeleted: () => void;
 }
 
-export function BookGallery({ sortedBooks, isMobileLandscapeTable, getLibraryColor, renderBookActions, onBookTitleClick, canEditBook, renderSelection }: BookGalleryProps) {
+export function BookGallery({ sortedBooks, isMobileLandscapeTable, getLibraryColor, renderBookActions, onBookTitleClick, canEditBook, renderSelection, onBookDeleted }: BookGalleryProps) {
   const { t } = useLanguage();
 
   return (
@@ -54,7 +55,7 @@ export function BookGallery({ sortedBooks, isMobileLandscapeTable, getLibraryCol
                 <p className="text-xs text-slate-500 [overflow-wrap:anywhere]">{book.author || t('unknownAuthor')}</p>
               </div>
               <div className="mt-auto flex flex-wrap items-start justify-between gap-x-1 gap-y-1.5 border-t border-slate-100 pt-2">
-                <BookQuantityControl book={book} />
+                <BookQuantityControl book={book} onBookDeleted={onBookDeleted} />
                 {renderBookActions(book)}
               </div>
             </div>

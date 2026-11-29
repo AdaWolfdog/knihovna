@@ -69,6 +69,15 @@ export class LibraryDatabase extends Dexie {
 
 export const db = new LibraryDatabase();
 
+export async function deleteBook(id: number, canEdit: (libraryId: number) => boolean, database = db) {
+  return database.transaction('rw', database.books, async () => {
+    const book = await database.books.get(id);
+    if (!book || !canEdit(book.libraryId)) return false;
+    await database.books.delete(id);
+    return true;
+  });
+}
+
 export async function changeBookQuantity(
   id: number,
   delta: -1 | 1,
@@ -84,6 +93,7 @@ export async function changeBookQuantity(
       await database.books.update(id, { quantity });
     } else if (allowDeletion) {
       await database.books.delete(id);
+      return 'deleted';
     } else {
       return 'confirmDeletion';
     }
@@ -91,8 +101,9 @@ export async function changeBookQuantity(
 
   if (await changeQuantity(false) === 'confirmDeletion' && confirmDeletion()) {
     // Re-read the book after the prompt in case another tab changed the quantity.
-    await changeQuantity(true);
+    return await changeQuantity(true) === 'deleted';
   }
+  return false;
 }
 
 export async function moveRoomToLibrary(roomId: number, libraryId: number, database = db) {

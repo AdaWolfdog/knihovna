@@ -12,6 +12,10 @@ vi.mock('dexie-react-hooks', () => ({
   useLiveQuery: (querier: any) => querier(),
 }));
 
+vi.mock('./ScannerDialog', () => ({
+  ScannerDialog: ({ title, children }) => <dialog open aria-label={title}>{children}</dialog>,
+}));
+
 describe('LibraryManager shelf books section', () => {
   let container: HTMLDivElement;
   let root: any;
@@ -225,6 +229,7 @@ describe('LibraryManager shelf books section', () => {
 
     expect(window.confirm).toHaveBeenCalled();
     expect(db.books.delete).toHaveBeenCalledWith(1);
+    expect(container.querySelector('dialog[aria-label="Kniha byla smazána."] img')).not.toBeNull();
   });
 
   it('clicking another shelf or eye icon switches the active shelf', async () => {

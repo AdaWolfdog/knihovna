@@ -28,7 +28,7 @@ function HelpInfoButton({ titleKey, children }: { titleKey: TranslationKey; chil
         <Info className="size-4" aria-hidden="true" />
       </button>
       {open && (
-        <ScannerDialog title={title} onClose={close}>
+        <ScannerDialog title={title} onClose={close} dismissOnBackdrop>
           <div className="mt-3 grid gap-3 text-sm leading-relaxed">{children}</div>
           <div className="mt-5 flex justify-end">
             <button type="button" className="rounded-lg border border-slate-200 px-3 py-2" onClick={close}>

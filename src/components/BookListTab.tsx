@@ -4,6 +4,7 @@ import { BookCoverImage } from './BookCoverImage';
 import { attachStickyBookTable } from './stickyBookTable';
 import { BookActions } from './BookActions';
 import { MoveBookDialog } from './MoveBookDialog';
+import { BookActionSuccess, type BookSuccessMessage } from './BookActionSuccess';
 import { BookGallery } from './BookGallery';
 import { BookViewToolbar } from './BookViewToolbar';
 import { BookActionsHelpButton, SectionHelpButton } from './BookActionsHelp';
@@ -13,7 +14,7 @@ import { DEFAULT_LIBRARY_COLOR } from './libraryColors';
 import { BookQuantityControl } from './BookQuantityControl';
 import React, { useEffect, useState, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { type Book } from '../db/db';
+import { deleteBook, type Book } from '../db/db';
 import { exportToXLSX, exportToCSV, prepareExportData } from '../services/exportService';
 import { Search, BookOpen, FileSpreadsheet, FileText, Filter, Image as ImageIcon, Smartphone } from 'lucide-react';
 import { ManualBookModal } from './ManualBookModal';
@@ -37,6 +38,8 @@ export const BookListTab: React.FC = () => {
   // Edit modal state
   const [editingBook, setEditingBook] = useState<Book | null>(null);
   const [movingBook, setMovingBook] = useState<Book | null>(null);
+  const [bookSuccess, setBookSuccess] = useState<BookSuccessMessage | null>(null);
+  const showBookDeleted = () => setBookSuccess('bookDeleteSuccess');
   const [selectingBooks, setSelectingBooks] = useState(false);
   const [selectedBookIds, setSelectedBookIds] = useState<ReadonlySet<number>>(() => new Set());
   const [movingSelection, setMovingSelection] = useState<readonly Book[] | null>(null);
@@ -106,6 +109,7 @@ export const BookListTab: React.FC = () => {
         await db.books.bulkDelete(ids);
       });
       clearSelection();
+      setBookSuccess(ids.length === 1 ? 'bookDeleteSuccess' : 'booksDeleteSuccess');
     } catch (error) {
       console.error('Failed to delete the selected books:', error);
       setBulkFailed(true);
@@ -152,8 +156,12 @@ export const BookListTab: React.FC = () => {
 
   // Delete book
   const handleDeleteBook = async (id: number) => {
-    if (confirm(t('confirmDeleteBook'))) {
-      await db.books.delete(id);
+    if (!confirm(t('confirmDeleteBook'))) return;
+    try {
+      if (await deleteBook(id, canEdit, db)) showBookDeleted();
+    } catch (error) {
+      console.error('Failed to delete the book:', error);
+      alert(t('dbSaveError'));
     }
   };
 
@@ -379,7 +387,7 @@ export const BookListTab: React.FC = () => {
       <div className="mb-3!">
         <BookViewToolbar
           {...bookView}
-          afterSort={<BookActionsHelpButton />}
+          afterView={<BookActionsHelpButton />}
           beforeView={
             <button
               type="button"
@@ -440,6 +448,7 @@ export const BookListTab: React.FC = () => {
             renderBookActions={renderBookActions}
             onBookTitleClick={setEditingBook}
             canEditBook={(book) => canEdit(book.libraryId)}
+            onBookDeleted={showBookDeleted}
             renderSelection={renderSelection}
           />
         ) : (
@@ -488,10 +497,10 @@ export const BookListTab: React.FC = () => {
                     const actionsCell = (
                       <td key="actions" className="p-3 text-right">
                         <div className="flex flex-col items-end gap-1.5">
-                          <BookQuantityControl book={book} compact="portrait" />
+                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} compact="portrait" />
 
                           {renderBookActions(book)}
-                          <BookQuantityControl book={book} compact="landscape" />
+                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} compact="landscape" />
                         </div>
                       </td>
                     );
@@ -561,7 +570,7 @@ export const BookListTab: React.FC = () => {
                           </div>
                         </td>
                         <td className="p-3 text-center mobile-portrait-hidden mobile-landscape-hidden">
-                          <BookQuantityControl book={book} />
+                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} />
                         </td>
                         <td className="p-3 mobile-portrait-hidden">
                           <div>{book.publishedYear || '-'}</div>
@@ -589,6 +598,7 @@ export const BookListTab: React.FC = () => {
           libraries={libraries}
           rooms={rooms}
           shelves={shelves}
+          onMoved={() => setBookSuccess('bookMoveSuccess')}
           onClose={() => setMovingBook(null)}
         />
       )}
@@ -598,10 +608,15 @@ export const BookListTab: React.FC = () => {
           libraries={libraries}
           rooms={rooms}
           shelves={shelves}
-          onMoved={clearSelection}
+          onMoved={() => {
+            clearSelection();
+            setBookSuccess(movingSelection.length === 1 ? 'bookMoveSuccess' : 'booksMoveSuccess');
+          }}
           onClose={() => setMovingSelection(null)}
         />
       )}
+
+      {bookSuccess && <BookActionSuccess message={bookSuccess} onClose={() => setBookSuccess(null)} />}
 
       {/* EDIT BOOK MODAL */}
       {editingBook && (

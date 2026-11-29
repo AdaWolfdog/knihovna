@@ -5,11 +5,12 @@ import { useLanguage } from '../i18n';
 interface BookQuantityControlProps {
   book: Book;
   compact?: 'portrait' | 'landscape';
+  onBookDeleted: () => void;
 }
 
 const buttonClassName = 'w-5 h-5 flex items-center justify-center bg-white hover:bg-indigo-100 text-indigo-700 font-bold rounded text-xs shadow-xs transition cursor-pointer';
 
-export function BookQuantityControl({ book, compact }: BookQuantityControlProps) {
+export function BookQuantityControl({ book, compact, onBookDeleted }: BookQuantityControlProps) {
   const { db, canEdit } = useDatabase();
   const { t } = useLanguage();
   const layout = compact
@@ -19,7 +20,8 @@ export function BookQuantityControl({ book, compact }: BookQuantityControlProps)
   const changeQuantity = async (delta: -1 | 1) => {
     if (book.id === undefined) return;
     try {
-      await changeBookQuantity(book.id, delta, () => confirm(t('confirmDeleteBookCompletely')), db);
+      const deleted = await changeBookQuantity(book.id, delta, () => confirm(t('confirmDeleteBookCompletely')), db);
+      if (deleted) onBookDeleted();
     } catch (error) {
       console.error('Failed to change book quantity:', error);
       alert(t('dbSaveError'));
