@@ -52,16 +52,16 @@ export function MoveBookDialog(props: MoveBookDialogProps) {
       name={selection ? t('bulkSelectedCount', { count: selection.length }) : book.title || t('unknownTitle')}
       destinations={destinations}
       availableCopies={book?.quantity || 1}
-      onMove={async (libraryId, roomId, shelfId, quantity) => {
+      onMove={async (libraryId, roomId, shelfId, quantity, duplicateChoice) => {
         if (roomId === undefined || shelfId === undefined) {
           throw new Error('A destination shelf is required');
         }
         const destination = { libraryId, roomId, shelfId };
         if (selection) {
-          await moveBooksToShelf(selection, destination, canEdit, db);
+          await moveBooksToShelf(selection, destination, canEdit, db, duplicateChoice);
         } else {
           if (book.id === undefined) throw new Error('A book is required');
-          await moveBookToShelf(book.id, book.shelfId, destination, quantity, db);
+          await moveBookToShelf(book.id, book.shelfId, destination, quantity, db, duplicateChoice, canEdit);
         }
         props.onMoved();
       }}

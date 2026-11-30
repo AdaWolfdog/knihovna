@@ -22,9 +22,23 @@ function remap(archive: LibraryArchive, id: (table: Table, key: number) => numbe
 
 // Imported libraries can reuse the same numeric keys. Negative workspace keys also leave the
 // positive auto-incrementing keys available for new rows until they are saved to their library.
+export type CloudShelfReference = readonly [libraryId: string, shelfId: number];
+
 export class WorkspaceKeys {
   private next = -1;
   private ids = new Map<string, Ids>();
+
+  shelfReference(localId: number): CloudShelfReference | undefined {
+    for (const [libraryId, tables] of this.ids) {
+      for (const [shelfId, mappedId] of tables.shelves) {
+        if (mappedId === localId) return [libraryId, shelfId];
+      }
+    }
+  }
+
+  shelfLocalId([libraryId, shelfId]: CloudShelfReference): number | undefined {
+    return this.ids.get(libraryId)?.shelves.get(shelfId);
+  }
 
   read(cloudId: string, archive: LibraryArchive) {
     const previous = this.ids.get(cloudId);

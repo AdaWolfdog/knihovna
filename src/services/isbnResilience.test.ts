@@ -10,7 +10,25 @@ describe('Catalog lookup resilience and retry', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('cancels the active request and skips remaining catalogs when the scan ends', async () => {
+    const fetchCatalog = vi.fn((_url: string, { signal }: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }),
+    );
+    vi.stubGlobal('fetch', fetchCatalog);
+
+    const controller = new AbortController();
+    const lookup = lookupBookByIsbnDetailed('9788025703670', controller.signal);
+    const rejection = expect(lookup).rejects.toMatchObject({ name: 'AbortError' });
+    controller.abort();
+
+    await rejection;
+    expect(fetchCatalog).toHaveBeenCalledTimes(1);
   });
 
   it('fetches successfully on the first attempt', async () => {

@@ -40,16 +40,20 @@ export function hasCoverDimensions(image: Pick<HTMLImageElement, 'naturalWidth' 
 
 type CoverLoadResult = 'valid' | 'broken' | 'timeout';
 
-function loadCover(url: string, timeout: number): Promise<CoverLoadResult> {
+function loadCover(url: string, timeout: number, signal?: AbortSignal): Promise<CoverLoadResult> {
+  if (signal?.aborted) return Promise.resolve('timeout');
   return new Promise((resolve) => {
     const image = new Image();
     const finish = (result: CoverLoadResult) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       image.onload = image.onerror = null;
       if (result !== 'valid') image.removeAttribute('src');
       resolve(result);
     };
-    const timer = setTimeout(() => finish('timeout'), timeout);
+    const abort = () => finish('timeout');
+    const timer = setTimeout(abort, timeout);
+    signal?.addEventListener('abort', abort, { once: true });
     image.onload = () => finish(hasCoverDimensions(image) ? 'valid' : 'broken');
     image.onerror = () => finish('broken');
     image.src = url;
@@ -78,7 +82,7 @@ function openLibraryCoverUrls(isbns: string[]) {
   return isbns.map((isbn) => `https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false`);
 }
 
-async function findCover(groups: readonly (readonly string[])[], isbns: string[]): Promise<string | undefined> {
+async function findCover(groups: readonly (readonly string[])[], isbns: string[], signal?: AbortSignal): Promise<string | undefined> {
   const deadline = Date.now() + LOOKUP_TIMEOUT_MS;
   const queue = new Set([
     ...groups.map((group) => group[0]).filter(Boolean),
@@ -86,24 +90,28 @@ async function findCover(groups: readonly (readonly string[])[], isbns: string[]
     ...groups.flatMap((group) => group.slice(1)),
   ]);
   for (const url of queue) {
+    signal?.throwIfAborted();
     const now = Date.now();
     const timeLeft = deadline - now;
     if (timeLeft <= 0) break;
     if (/^https:\/\/covers\.openlibrary\.org\/b\/isbn\//.test(url) && !allowIsbnRequest(now)) continue;
-    if (await loadCover(url, Math.min(timeLeft, IMAGE_TIMEOUT_MS)) === 'valid') return url;
+    if (await loadCover(url, Math.min(timeLeft, IMAGE_TIMEOUT_MS), signal) === 'valid') return url;
   }
 
+  signal?.throwIfAborted();
   const fallback = obalkyKnihCoverUrl(isbns[0]);
-  if (fallback && !queue.has(fallback) && await loadCover(fallback, OBALKY_IMAGE_TIMEOUT_MS) === 'valid') {
+  if (fallback && !queue.has(fallback) && await loadCover(fallback, OBALKY_IMAGE_TIMEOUT_MS, signal) === 'valid') {
     return fallback;
   }
 }
 
-export async function resolveBookCover(isbn: string, groups: readonly (readonly string[])[]): Promise<string | undefined> {
+export async function resolveBookCover(isbn: string, groups: readonly (readonly string[])[], signal?: AbortSignal): Promise<string | undefined> {
   // Outside a browser there is no image decoder. Keep the best catalog link available.
   if (typeof Image === 'undefined') return groups.find((group) => group.length)?.[0];
 
   const isbns = equivalentIsbns(isbn);
+  // An aborted scan must not cancel a shared lookup owned by another screen.
+  if (signal) return findCover(groups, isbns, signal);
   const key = isbns[0] ?? isbn;
   const cached = coverCache.get(key);
   if (cached && cached.expires > Date.now()) return cached.result;

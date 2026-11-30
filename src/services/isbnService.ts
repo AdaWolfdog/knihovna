@@ -1,4 +1,7 @@
 import { resolveBookCover } from './bookCoverService';
+import { normalizeIsbn, toIsbn13 } from './bookIsbn';
+
+export { normalizeIsbn, toIsbn13 } from './bookIsbn';
 
 export interface BookMetadata {
   isbn: string;
@@ -54,60 +57,41 @@ export interface CatalogLookupResult {
 /**
  * Helper to delay execution for a given number of milliseconds.
  */
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    if (signal?.aborted) finish();
+    else signal?.addEventListener('abort', finish, { once: true });
+  });
+}
 
 /**
  * Creates an AbortSignal that times out after `ms` milliseconds, with fallback for environments lacking AbortSignal.timeout.
  */
-function createTimeoutSignal(ms: number): { signal: AbortSignal; cleanup: () => void } {
-  if (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal) {
+function createTimeoutSignal(ms: number, parent?: AbortSignal): { signal: AbortSignal; cleanup: () => void } {
+  if (!parent && typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal) {
     return {
       signal: AbortSignal.timeout(ms),
       cleanup: () => {},
     };
   }
   const controller = new AbortController();
+  const abort = () => controller.abort(parent?.reason);
   const id = setTimeout(() => controller.abort(), ms);
+  if (parent?.aborted) abort();
+  else parent?.addEventListener('abort', abort, { once: true });
   return {
     signal: controller.signal,
-    cleanup: () => clearTimeout(id),
+    cleanup: () => {
+      clearTimeout(id);
+      parent?.removeEventListener('abort', abort);
+    },
   };
-}
-
-/**
- * Normalizes ISBN by stripping parenthesized notes (e.g. "(brož.)", "(váz.)"), hyphens, underscores, and spaces.
- */
-export function normalizeIsbn(isbn: string): string {
-  if (!isbn) return '';
-  const withoutNotes = isbn.replace(/\(.*?\)/g, '');
-  return withoutNotes.replace(/[-_ \s]/g, '').trim();
-}
-
-/**
- * Converts a 10-digit ISBN to a 13-digit ISBN (with '978' prefix and recalculated checksum).
- * If the input is already 13 digits or not a valid 10-digit ISBN, returns normalized clean ISBN.
- */
-export function toIsbn13(isbnInput: string): string {
-  const clean = normalizeIsbn(isbnInput);
-  if (clean.length === 13) {
-    return clean;
-  }
-
-  if (clean.length === 10) {
-    const core = clean.substring(0, 9);
-    if (/^\d{9}$/.test(core)) {
-      const prefix = '978' + core;
-      let sum = 0;
-      for (let i = 0; i < 12; i++) {
-        const digit = parseInt(prefix[i], 10);
-        sum += i % 2 === 0 ? digit : digit * 3;
-      }
-      const checkDigit = (10 - (sum % 10)) % 10;
-      return prefix + checkDigit.toString();
-    }
-  }
-
-  return clean;
 }
 
 /**
@@ -165,6 +149,7 @@ interface FetchOptions {
   timeoutMs?: number;
   retries?: number;
   baseDelayMs?: number;
+  signal?: AbortSignal;
 }
 
 export async function fetchWithRetry(url: string, options: FetchOptions = {}): Promise<{ ok: boolean; status: number; data?: any; error?: any }> {
@@ -175,7 +160,8 @@ export async function fetchWithRetry(url: string, options: FetchOptions = {}): P
   let lastError: any = null;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const { signal, cleanup } = createTimeoutSignal(timeoutMs);
+    options.signal?.throwIfAborted();
+    const { signal, cleanup } = createTimeoutSignal(timeoutMs, options.signal);
 
     try {
       const response = await fetch(url, { signal });
@@ -183,7 +169,7 @@ export async function fetchWithRetry(url: string, options: FetchOptions = {}): P
       // Check for transient server-side error or rate-limiting
       if (response.status === 429 || (response.status >= 500 && response.status <= 599)) {
         if (attempt < maxRetries) {
-          await delay(baseDelayMs * (attempt + 1));
+          await delay(baseDelayMs * (attempt + 1), options.signal);
           continue;
         }
         return { ok: false, status: response.status, error: new Error(`Server returned status ${response.status}`) };
@@ -196,9 +182,10 @@ export async function fetchWithRetry(url: string, options: FetchOptions = {}): P
       const data = await response.json();
       return { ok: true, status: response.status, data };
     } catch (err: any) {
+      options.signal?.throwIfAborted();
       lastError = err;
       if (attempt < maxRetries) {
-        await delay(baseDelayMs * (attempt + 1));
+        await delay(baseDelayMs * (attempt + 1), options.signal);
         continue;
       }
     } finally {
@@ -224,7 +211,8 @@ export async function searchKnihovnyCzRaw(
 export async function searchKnihovnyCzRawDetailed(
   lookfor: string,
   type: KnihovnyCzSearchType = 'ISN',
-  limit: number = 10
+  limit: number = 10,
+  options: FetchOptions = {},
 ): Promise<{ records: any[]; isNetworkError: boolean }> {
   const params = new URLSearchParams({
     lookfor,
@@ -237,7 +225,7 @@ export async function searchKnihovnyCzRawDetailed(
   }
 
   const url = `https://www.knihovny.cz/api/v1/search?${params.toString()}`;
-  const response = await fetchWithRetry(url, { timeoutMs: 5000, retries: 1, baseDelayMs: 400 });
+  const response = await fetchWithRetry(url, { timeoutMs: 5000, retries: 1, baseDelayMs: 400, ...options });
 
   if (!response.ok) {
     const isNetwork = !response.status || response.status === 429 || response.status >= 500;
@@ -329,11 +317,11 @@ export async function fetchFromKnihovnyCz(isbnInput: string): Promise<BookMetada
   return result.metadata;
 }
 
-export async function fetchFromKnihovnyCzDetailed(isbnInput: string): Promise<{ metadata: BookMetadata | null; isNetworkError: boolean }> {
+export async function fetchFromKnihovnyCzDetailed(isbnInput: string, options: FetchOptions = {}): Promise<{ metadata: BookMetadata | null; isNetworkError: boolean }> {
   const target13 = toIsbn13(isbnInput);
   if (!target13) return { metadata: null, isNetworkError: false };
 
-  const { records, isNetworkError } = await searchKnihovnyCzRawDetailed(target13, 'ISN', 10);
+  const { records, isNetworkError } = await searchKnihovnyCzRawDetailed(target13, 'ISN', 10, options);
   if (isNetworkError) {
     return { metadata: null, isNetworkError: true };
   }
@@ -403,7 +391,7 @@ export async function fetchBookByIsbn(isbnInput: string): Promise<BookMetadata |
  * - Genuinely not found in any catalog
  * - Network/catalog failure (where all tried catalogs had transient network errors)
  */
-export async function lookupBookByIsbnDetailed(isbnInput: string): Promise<CatalogLookupResult> {
+export async function lookupBookByIsbnDetailed(isbnInput: string, signal?: AbortSignal): Promise<CatalogLookupResult> {
   const isbn = normalizeIsbn(isbnInput);
   if (!isbn) {
     return { metadata: null, isNetworkError: false };
@@ -414,11 +402,13 @@ export async function lookupBookByIsbnDetailed(isbnInput: string): Promise<Catal
     fetchFromGoogleBooksDetailed,
     fetchFromOpenLibraryDetailed,
   ];
-  const extraOptions = { timeoutMs: 1800, retries: 0 };
+  const extraOptions = { timeoutMs: 1800, retries: 0, signal };
   let isNetworkError = false;
 
   for (const [index, lookup] of catalogs.entries()) {
-    const result = await lookup(isbn).catch(() => ({ metadata: null, isNetworkError: true }));
+    signal?.throwIfAborted();
+    const result = await lookup(isbn, { signal }).catch(() => ({ metadata: null, isNetworkError: true }));
+    signal?.throwIfAborted();
     if (!result.metadata) {
       isNetworkError ||= result.isNetworkError;
       continue;
@@ -431,17 +421,20 @@ export async function lookupBookByIsbnDetailed(isbnInput: string): Promise<Catal
       const extraResults = await Promise.allSettled(
         catalogs.slice(index + 1).map((lookupExtra) => lookupExtra(isbn, extraOptions)),
       );
+      signal?.throwIfAborted();
       for (const extra of extraResults) {
         if (extra.status !== 'fulfilled' || !extra.value.metadata) continue;
         Object.assign(metadata, getMissingBookDetails(metadata, extra.value.metadata));
         covers.push(extra.value.coverCandidates ?? (extra.value.metadata.coverUrl ? [extra.value.metadata.coverUrl] : []));
       }
     }
-    metadata.coverUrl = await resolveBookCover(isbn, covers);
+    metadata.coverUrl = await resolveBookCover(isbn, covers, signal);
+    signal?.throwIfAborted();
     return { metadata, isNetworkError: false };
   }
 
-  const coverUrl = await resolveBookCover(isbn, []);
+  const coverUrl = await resolveBookCover(isbn, [], signal);
+  signal?.throwIfAborted();
   if (coverUrl) return { metadata: null, coverUrl, isNetworkError };
 
   return isNetworkError

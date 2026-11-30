@@ -8,7 +8,7 @@ import {
 } from './cloudLibrary';
 import type { DatabaseScope, LibraryManagement } from '../db/DatabaseContext';
 import { readLibraryArchive, type LibraryArchive } from './libraryArchive';
-import { WorkspaceKeys } from './workspaceArchive';
+import { WorkspaceKeys, type CloudShelfReference } from './workspaceArchive';
 import {
   createDraftActorId, deletePendingWorkspaceDraftIfUnchanged,
   isDraftActorActive, readAccountPendingDrafts, readPendingWorkspaceDrafts, savePendingWorkspaceDraft,
@@ -22,6 +22,8 @@ export type SyncStatus = 'loading' | 'ready' | 'saving' | 'failed' | 'conflict';
 export interface CloudSession extends DatabaseScope {
   id: string;
   close: () => void;
+  shelfReference: (localId: number) => CloudShelfReference | undefined;
+  shelfLocalId: (reference: CloudShelfReference) => number | undefined;
   hasChanges: () => boolean;
   hasRecoveredData: () => boolean;
   retry: () => void;
@@ -330,6 +332,8 @@ export function createCloudWorkspace(
 
   return {
     id: 'account:' + uid,
+    shelfReference: (localId) => keys.shelfReference(localId),
+    shelfLocalId: (reference) => keys.shelfLocalId(reference),
     db, cloud: true, canEdit, libraryManagement,
     setLibraries(libraries) {
       const ids = new Set(libraries.map(({ library }) => library.id));

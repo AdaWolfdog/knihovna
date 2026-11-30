@@ -1,39 +1,7 @@
-import { createWorker, type Worker } from 'tesseract.js';
-import { normalizeIsbn } from './isbnService';
+import type { Worker } from 'tesseract.js';
+import { isValidIsbnChecksum, normalizeIsbn } from './bookIsbn';
 
-/**
- * Validates checksum of an ISBN-10 or ISBN-13 string.
- */
-export function isValidIsbnChecksum(rawIsbn: string): boolean {
-  const clean = normalizeIsbn(rawIsbn);
-
-  // Validate ISBN-13
-  if (clean.length === 13) {
-    if (!/^\d{13}$/.test(clean)) return false;
-    let sum = 0;
-    for (let i = 0; i < 12; i++) {
-      const digit = parseInt(clean[i], 10);
-      sum += i % 2 === 0 ? digit : digit * 3;
-    }
-    const checkDigit = (10 - (sum % 10)) % 10;
-    return checkDigit === parseInt(clean[12], 10);
-  }
-
-  // Validate ISBN-10
-  if (clean.length === 10) {
-    if (!/^\d{9}[\dX]$/i.test(clean)) return false;
-    let sum = 0;
-    for (let i = 0; i < 9; i++) {
-      sum += parseInt(clean[i], 10) * (10 - i);
-    }
-    const lastChar = clean[9].toUpperCase();
-    const checkValue = lastChar === 'X' ? 10 : parseInt(lastChar, 10);
-    sum += checkValue;
-    return sum % 11 === 0;
-  }
-
-  return false;
-}
+export { isValidIsbnChecksum } from './bookIsbn';
 
 /**
  * Extracts a valid ISBN (10 or 13 digits) from arbitrary OCR text.
@@ -82,41 +50,46 @@ export function extractIsbnFromText(text: string): string | null {
   return null;
 }
 
-// Singleton worker for Tesseract OCR to avoid re-instantiating heavy WebAssembly worker
-let cachedWorker: Worker | null = null;
-let workerInitializationPromise: Promise<Worker> | null = null;
+const OCR_TIMEOUT_MS = 12_000;
 
-export async function getOcrWorker(): Promise<Worker> {
-  if (cachedWorker) {
-    return cachedWorker;
-  }
-
-  if (workerInitializationPromise) {
-    return workerInitializationPromise;
-  }
-
-  workerInitializationPromise = (async () => {
-    const worker = await createWorker('eng');
-    // Restrict charset to digits, ISBN prefix, punctuation for maximum speed and accuracy
-    await worker.setParameters({
-      tessedit_char_whitelist: '0123456789X-ISBNisbn: ./\n',
-    });
-    cachedWorker = worker;
-    return worker;
-  })();
-
-  return workerInitializationPromise;
+interface OcrWorkerState {
+  ready: Promise<Worker>;
+  worker?: Worker;
 }
 
-/**
- * Terminates the OCR worker to free resources (e.g. on unmount if needed).
- */
+let workerState: OcrWorkerState | undefined;
+
+function initializeOcrWorker(): OcrWorkerState {
+  if (workerState) return workerState;
+
+  const state: OcrWorkerState = {
+    ready: Promise.resolve().then(async () => {
+      const { createWorker } = await import('tesseract.js');
+      if (workerState !== state) throw new Error('OCR initialization cancelled');
+      const worker = await createWorker('eng', undefined, { errorHandler: () => {} });
+      if (workerState !== state) {
+        await worker.terminate();
+        throw new Error('OCR initialization cancelled');
+      }
+      state.worker = worker;
+      await worker.setParameters({
+        tessedit_char_whitelist: '0123456789X-ISBNisbn: ./\n',
+      });
+      return worker;
+    }),
+  };
+  workerState = state;
+  return state;
+}
+
+async function releaseWorker(state: OcrWorkerState | undefined) {
+  if (!state || workerState !== state) return;
+  workerState = undefined;
+  await state.worker?.terminate();
+}
+
 export async function terminateOcrWorker(): Promise<void> {
-  if (cachedWorker) {
-    await cachedWorker.terminate();
-    cachedWorker = null;
-    workerInitializationPromise = null;
-  }
+  await releaseWorker(workerState);
 }
 
 /**
@@ -168,22 +141,33 @@ export function captureAndPreprocessFrame(video: HTMLVideoElement): HTMLCanvasEl
  * Recognizes text from image or video element using Tesseract.js and extracts valid ISBN.
  */
 export async function recognizeIsbnFromSource(
-  source: HTMLVideoElement | HTMLCanvasElement | string
+  source: HTMLVideoElement | HTMLCanvasElement | string,
+  signal?: AbortSignal,
 ): Promise<string | null> {
-  try {
-    let targetSource: any = source;
-    if (typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement) {
-      const canvas = captureAndPreprocessFrame(source);
-      if (!canvas) return null;
-      targetSource = canvas;
-    }
+  if (signal?.aborted) return null;
 
-    const worker = await getOcrWorker();
-    const result = await worker.recognize(targetSource);
-    const text = result.data?.text || '';
-    return extractIsbnFromText(text);
-  } catch (err) {
-    console.error('Error during OCR recognition:', err);
+  let state: OcrWorkerState | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let cancel: (() => void) | undefined;
+  try {
+    const target = typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement
+      ? captureAndPreprocessFrame(source) : source;
+    if (!target) return null;
+    state = initializeOcrWorker();
+    const deadline = new Promise<never>((_, reject) => {
+      cancel = () => reject(signal?.reason);
+      timeout = setTimeout(() => reject(new Error('OCR timed out')), OCR_TIMEOUT_MS);
+      signal?.addEventListener('abort', cancel, { once: true });
+    });
+    const recognition = state.ready.then((worker) => worker.recognize(target));
+    const result = await Promise.race([recognition, deadline]);
+    return extractIsbnFromText(result.data?.text || '');
+  } catch (error) {
+    if (!signal?.aborted) console.error('Error during OCR recognition:', error);
+    void releaseWorker(state).catch((error) => console.warn('Failed to stop OCR:', error));
     return null;
+  } finally {
+    clearTimeout(timeout);
+    if (cancel) signal?.removeEventListener('abort', cancel);
   }
 }

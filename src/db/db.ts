@@ -1,4 +1,5 @@
 import Dexie, { type DexieOptions, type Table } from 'dexie';
+import { canonicalBookIsbn } from '../services/bookIsbn';
 
 export interface Library {
   id?: number;
@@ -69,6 +70,45 @@ export class LibraryDatabase extends Dexie {
 
 export const db = new LibraryDatabase();
 
+const bookEditFields = [
+  'isbn', 'title', 'author', 'publishedYear', 'translator', 'illustrator', 'editionNumber',
+  'quantity', 'notes', 'genre', 'keywords', 'coverUrl',
+] as const;
+
+export type BookEditFields = Pick<Book, (typeof bookEditFields)[number]>;
+
+export async function saveBookEdits(
+  original: Book,
+  draft: BookEditFields,
+  canEdit: (libraryId: number) => boolean,
+  database = db,
+) {
+  const id = original.id;
+  if (id === undefined) return 'unavailable';
+
+  return database.transaction('rw', database.books, async () => {
+    const current = await database.books.get(id);
+    if (!current || !canEdit(current.libraryId)) return 'unavailable';
+
+    const changes: Partial<BookEditFields> = {};
+    let changed = false;
+    for (const field of bookEditFields) {
+      const before = field === 'quantity' ? original.quantity || 1 : original[field]?.trim() ?? '';
+      const after = field === 'quantity' ? draft.quantity : draft[field]?.trim() ?? '';
+      if (before === after) continue;
+
+      const latest = field === 'quantity' ? current.quantity || 1 : current[field]?.trim() ?? '';
+      if (latest === after) continue;
+      if (latest !== before) return 'conflict';
+
+      Object.assign(changes, { [field]: after });
+      changed = true;
+    }
+    if (changed) await database.books.update(id, changes);
+    return 'saved';
+  });
+}
+
 export async function deleteBook(id: number, canEdit: (libraryId: number) => boolean, database = db) {
   return database.transaction('rw', database.books, async () => {
     const book = await database.books.get(id);
@@ -134,6 +174,71 @@ export async function moveShelfToRoom(shelfId: number, roomId: number, libraryId
 }
 
 type BookLocation = Pick<Book, 'libraryId' | 'roomId' | 'shelfId'>;
+export type DuplicateMoveChoice = 'ask' | 'merge' | 'separate';
+
+export class DuplicateMoveError extends Error {
+  constructor(metadataConflict: boolean) {
+    super(metadataConflict ? 'The destination has conflicting book details' : 'The destination already contains this ISBN');
+    this.metadataConflict = metadataConflict;
+  }
+
+  readonly metadataConflict: boolean;
+}
+
+const mergeFields = [
+  'title', 'author', 'publishedYear', 'translator', 'illustrator', 'editionNumber', 'genre', 'keywords',
+  'coverUrl', 'publisher', 'placeOfPublication', 'cnb', 'physicalDescription', 'copyNumber',
+] as const;
+
+async function moveBookCopies(
+  book: Book,
+  destination: BookLocation,
+  quantity: number,
+  choice: DuplicateMoveChoice,
+  database: LibraryDatabase,
+) {
+  const id = book.id!;
+  const availableCopies = book.quantity || 1;
+  const isbn = canonicalBookIsbn(book.isbn);
+  if (isbn && choice !== 'separate') {
+    const matches = await database.books.where('shelfId').equals(destination.shelfId)
+      .and((candidate) => canonicalBookIsbn(candidate.isbn) === isbn).toArray();
+    const [match] = matches;
+    if (match?.id !== undefined) {
+      // Keep the original records when there is more than one candidate or a field would be lost.
+      const changes: Partial<Book> = {};
+      const conflicting = matches.length > 1 || mergeFields.some((field) => {
+        const source = String(book[field] ?? '').trim();
+        const target = String(match[field] ?? '').trim();
+        if (source && target && source !== target) return true;
+        if (source && !target) Object.assign(changes, { [field]: book[field] });
+        return false;
+      });
+      if (conflicting || choice === 'ask') throw new DuplicateMoveError(conflicting);
+
+      const targetNotes = match.notes?.trim() ?? '';
+      const sourceNotes = book.notes?.trim() ?? '';
+      const containsSource = `\n\n${targetNotes}\n\n`.includes(`\n\n${sourceNotes}\n\n`);
+      const notes = sourceNotes && !containsSource ? [targetNotes, sourceNotes].filter(Boolean).join('\n\n') : targetNotes;
+      await database.books.update(match.id, {
+        ...changes,
+        quantity: (match.quantity || 1) + quantity,
+        scannedAt: match.scannedAt > book.scannedAt ? match.scannedAt : book.scannedAt,
+        ...(notes ? { notes } : {}),
+      });
+      if (quantity === availableCopies) await database.books.delete(id);
+      else await database.books.update(id, { quantity: availableCopies - quantity });
+      return;
+    }
+  }
+
+  if (quantity === availableCopies) {
+    await database.books.update(id, destination);
+  } else {
+    await database.books.update(id, { quantity: availableCopies - quantity });
+    await database.books.add({ ...book, ...destination, id: undefined, quantity });
+  }
+}
 
 async function validateBookDestination({ libraryId, roomId, shelfId }: BookLocation, database: LibraryDatabase) {
   const shelf = await database.shelves.get(shelfId);
@@ -150,11 +255,13 @@ export async function moveBookToShelf(
   destination: BookLocation,
   quantity: number,
   database = db,
+  choice: DuplicateMoveChoice = 'ask',
+  canEdit: (libraryId: number) => boolean = () => true,
 ) {
-  const { libraryId, roomId, shelfId } = destination;
   await database.transaction('rw', [database.libraries, database.rooms, database.shelves, database.books], async () => {
     const book = await database.books.get(bookId);
-    if (!book || book.shelfId !== sourceShelfId || shelfId === sourceShelfId) {
+    if (!book || book.shelfId !== sourceShelfId || destination.shelfId === sourceShelfId
+      || !canEdit(book.libraryId) || !canEdit(destination.libraryId)) {
       throw new Error('The book location changed');
     }
     await validateBookDestination(destination, database);
@@ -164,12 +271,7 @@ export async function moveBookToShelf(
       throw new Error('The selected number of copies is not available');
     }
 
-    if (quantity === availableCopies) {
-      await database.books.update(bookId, { libraryId, roomId, shelfId });
-    } else {
-      await database.books.update(bookId, { quantity: availableCopies - quantity });
-      await database.books.add({ ...book, id: undefined, libraryId, roomId, shelfId, quantity });
-    }
+    await moveBookCopies(book, destination, quantity, choice, database);
   });
 }
 
@@ -178,6 +280,7 @@ export async function moveBooksToShelf(
   destination: BookLocation,
   canEdit: (libraryId: number) => boolean,
   database = db,
+  choice: DuplicateMoveChoice = 'ask',
 ) {
   await database.transaction('rw', [database.libraries, database.rooms, database.shelves, database.books], async () => {
     if (!canEdit(destination.libraryId)) throw new Error('The destination is no longer editable');
@@ -187,7 +290,9 @@ export async function moveBooksToShelf(
       if (!book || book.libraryId !== source.libraryId || book.shelfId !== source.shelfId || !canEdit(book.libraryId)) {
         throw new Error('A selected book changed location or is no longer editable');
       }
-      if (book.shelfId !== destination.shelfId) await database.books.update(book.id!, destination);
+      if (book.shelfId !== destination.shelfId) {
+        await moveBookCopies(book, destination, book.quantity || 1, choice, database);
+      }
     }
   });
 }

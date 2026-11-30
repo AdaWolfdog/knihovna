@@ -1,27 +1,27 @@
 import { LibrarySharePanel } from './LibrarySharePanel';
 import { useDatabase } from '../db/DatabaseContext';
 import { BackToTop } from './BackToTop';
-import { BookCoverImage } from './BookCoverImage';
-import { attachStickyBookTable } from './stickyBookTable';
 import { BookActions } from './BookActions';
 import { MoveBookDialog } from './MoveBookDialog';
 import { BookActionSuccess, type BookSuccessMessage } from './BookActionSuccess';
 import { SortMenu } from './BookSortMenu';
 import { MoveLocationDialog, type MoveDestinationLibrary } from './MoveLocationDialog';
 import type { BookSortDirection } from '../services/bookSort';
+import { BookTable } from './BookTable';
 import { BookGallery } from './BookGallery';
 import { BookViewToolbar } from './BookViewToolbar';
 import { BookActionsHelpButton, SectionHelpButton } from './BookActionsHelp';
 import { useBookView } from './useBookView';
 import { useMobileLandscapeTable } from './useMobileLandscapeTable';
 import { DEFAULT_LIBRARY_COLOR, LIBRARY_COLORS } from './libraryColors';
-import { BookQuantityControl } from './BookQuantityControl';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { deleteBook, moveRoomToLibrary, moveShelfToRoom, type Book, type Library, type Room, type Shelf } from '../db/db';
-import { Plus, Share2, Trash2, Edit3, Check, X, FolderInput, Library as LibraryIcon, Folder, BookmarkCheck, ChevronRight, Eye, BookOpen, Image as ImageIcon, Smartphone } from 'lucide-react';
-import { ManualBookModal } from './ManualBookModal';
+import { Plus, Share2, Trash2, Edit3, Check, X, FolderInput, Library as LibraryIcon, Folder, BookmarkCheck, ChevronRight, Eye, BookOpen } from 'lucide-react';
+import { BookEditDialog } from './BookEditDialog';
 import { useLanguage } from '../i18n';
+
+const EMPTY_BOOKS: Book[] = [];
 
 type LocationGroup = 'libraries' | 'rooms' | 'shelves';
 type LocationSort = { criterion: 'name' | 'quantity'; direction: BookSortDirection };
@@ -45,13 +45,12 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   setActiveShelfId,
   onSelectShelfForScanning,
 }) => {
-  const { language, t, translateDynamic } = useLanguage();
+  const { language, t } = useLanguage();
   const { db, cloud, canEdit, libraryManagement } = useDatabase();
   const isMobileLandscapeTable = useMobileLandscapeTable();
-  const libraries = useLiveQuery(() => db.libraries.toArray(), []) || [];
-  const rooms = useLiveQuery(() => db.rooms.toArray(), []) || [];
-  const shelves = useLiveQuery(() => db.shelves.toArray(), []) || [];
-  const books = useLiveQuery(() => db.books.toArray(), []) || [];
+  const libraries = useLiveQuery(() => db.libraries.toArray(), [db]) || [];
+  const rooms = useLiveQuery(() => db.rooms.toArray(), [db]) || [];
+  const shelves = useLiveQuery(() => db.shelves.toArray(), [db]) || [];
 
   const [requestedLibraryId, setSelectedLibraryId] = useState<number | null>(null);
   const [requestedRoomId, setSelectedRoomId] = useState<number | null>(null);
@@ -116,18 +115,17 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
     const suffix = plural === 'one' ? 'titlesCountOne' : plural === 'few' ? 'titlesCountFew' : 'titlesCountSuffix';
     return `${count} ${t(suffix)}`;
   };
-  const copyCounts = useMemo(() => {
+  const copyCounts = useLiveQuery(() => {
     const counts = { libraries: new Map<number, number>(), rooms: new Map<number, number>(), shelves: new Map<number, number>() };
-    for (const book of books) {
+    return db.books.each((book) => {
       const quantity = book.quantity || 1;
       counts.libraries.set(book.libraryId, (counts.libraries.get(book.libraryId) ?? 0) + quantity);
       counts.rooms.set(book.roomId, (counts.rooms.get(book.roomId) ?? 0) + quantity);
       counts.shelves.set(book.shelfId, (counts.shelves.get(book.shelfId) ?? 0) + quantity);
-    }
-    return counts;
-  }, [books]);
+    }).then(() => counts);
+  }, [db]);
 
-  const copyCount = (group: LocationGroup, id: number | undefined) => id === undefined ? 0 : copyCounts[group].get(id) ?? 0;
+  const copyCount = (group: LocationGroup, id: number | undefined) => id === undefined ? 0 : copyCounts?.[group].get(id) ?? 0;
 
   const sortLocations = <Item extends { id?: number; name: string }>(group: LocationGroup, items: Item[]) => {
     const sort = locationSort[group] ?? defaultLocationSort;
@@ -400,33 +398,15 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
     }
   };
 
-  const handleSaveEditedBook = async (updatedFields: {
-    isbn: string;
-    title: string;
-    author: string;
-    publishedYear: string;
-    translator?: string;
-    illustrator?: string;
-    editionNumber?: string;
-    quantity: number;
-    notes?: string;
-    genre?: string;
-    keywords?: string;
-    coverUrl?: string;
-  }) => {
-    if (editingBook && editingBook.id && canEdit(editingBook.libraryId)) {
-      await db.books.update(editingBook.id, updatedFields);
-      setEditingBook(null);
-    }
-  };
-
   // Books in active shelf
-  const activeShelfBooks = useMemo(
-    () => activeShelf ? books.filter((book) => book.shelfId === activeShelf.id) : [],
-    [books, activeShelf],
+  const shelfId = activeShelf?.id;
+  const shelfBooks = useLiveQuery(
+    () => shelfId === undefined ? EMPTY_BOOKS : db.books.where('shelfId').equals(shelfId).toArray(),
+    [db, shelfId],
   );
-  const bookView = useBookView(activeShelfBooks);
-  const { view, sortedBooks } = bookView;
+  const activeShelfBooks = shelfBooks ?? EMPTY_BOOKS;
+  const bookView = useBookView(activeShelfBooks, shelfId);
+  const { view, pageBooks } = bookView;
   const activeShelfRoom = activeShelf ? rooms.find((r) => r.id === activeShelf.roomId) : null;
   const activeShelfLibrary = activeShelf ? libraries.find((l) => l.id === activeShelf.libraryId) : null;
 
@@ -439,8 +419,6 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
       onDelete={() => handleDeleteBook(book.id!)}
     />
   );
-
-  const actionsHeader = <th key="actions" className="p-3 text-right">{t('thActions')}</th>;
 
   return (
     <div className="max-w-6xl mx-auto px-4 pt-4 pb-6 sm:px-6 sm:pt-6 space-y-6">
@@ -1086,6 +1064,8 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
           <div className="p-10 text-center text-slate-400 text-sm">
             {t('noShelfSelectedTableNotice')}
           </div>
+        ) : shelfBooks === undefined ? (
+          <p role="status" className="p-10 text-center text-slate-600">{t('cloudLoading')}</p>
         ) : activeShelfBooks.length === 0 ? (
           <div className="p-10 text-center text-slate-400 text-sm">
             {t('noBooksInShelfTableNotice')}
@@ -1094,7 +1074,7 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
           <div className="book-list-return-space p-4 sm:p-5">
             <BackToTop />
             <BookGallery
-              sortedBooks={sortedBooks}
+              sortedBooks={pageBooks}
               isMobileLandscapeTable={isMobileLandscapeTable}
               getLibraryColor={() => activeShelfLibrary?.color}
               renderBookActions={renderBookActions}
@@ -1106,116 +1086,16 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
         ) : (
           <div className="book-list-return-space book-table-return-space [--book-table-parent-border:1px]">
             <BackToTop />
-            {/* Decent mobile orientation banner */}
-            <div className="mobile-portrait-info-banner hidden items-center gap-2 bg-slate-50 border-b border-slate-200 px-4 py-2 text-xs text-slate-600">
-              <Smartphone className="w-4 h-4 text-indigo-500 rotate-90 shrink-0" />
-              <span>{t('orientationHint')}</span>
-            </div>
-
-            <div className="book-table-sticky" aria-hidden="true" inert />
-            <div className="relative overflow-x-auto rounded-b-2xl">
-              <table ref={attachStickyBookTable} className="w-full text-left text-xs text-slate-700">
-                <thead className="relative z-10 bg-slate-50 text-slate-500 uppercase font-semibold shadow-[0_1px_0_var(--color-slate-200)]">
-                  <tr>
-                    <th className="p-3 w-14 text-center mobile-portrait-hidden">{t('thCover')}</th>
-                    <th className="p-3">{t('thTitleAuthor')}</th>
-                    <th className="p-3 mobile-portrait-hidden">
-                      <span className="mobile-landscape-hidden">{t('thGenreKeywords')}</span>
-                      <span className="hidden mobile-landscape-only">
-                        {translateDynamic(t('formLabelGenre'))}<br />
-                        {translateDynamic(t('formLabelKeywords'))}
-                      </span>
-                    </th>
-                    {isMobileLandscapeTable && actionsHeader}
-                    <th className="p-3 mobile-portrait-hidden mobile-landscape-hidden">{t('thIsbn')}</th>
-                    <th className="p-3 text-center mobile-portrait-hidden mobile-landscape-hidden">{t('thQuantity')}</th>
-                    <th className="p-3 mobile-portrait-hidden">
-                      <span className="mobile-landscape-hidden">{t('thYearEdition')}</span>
-                      <span className="hidden mobile-landscape-only">{t('thEditionIsbnLandscape')}</span>
-                    </th>
-                    {!isMobileLandscapeTable && actionsHeader}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {sortedBooks.map((book) => {
-                    const actionsCell = (
-                      <td key="actions" className="p-3 text-right">
-                        <div className="flex flex-col items-end gap-1.5">
-                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} compact="portrait" />
-
-                          {renderBookActions(book)}
-                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} compact="landscape" />
-                        </div>
-                      </td>
-                    );
-
-                    return (
-                      <tr key={book.id} className="hover:bg-slate-50/80 transition">
-                        <td className="p-3 text-center mobile-portrait-hidden">
-                          <BookCoverImage
-                            src={book.coverUrl}
-                            alt={book.title}
-                            className="w-10 h-14 object-cover rounded-md border border-slate-200 shadow-xs mx-auto bg-slate-200"
-                            fallback={
-                              <div className="w-10 h-14 bg-slate-100 border border-slate-200 rounded-md flex items-center justify-center text-slate-400 mx-auto">
-                                <ImageIcon className="w-5 h-5 stroke-1" />
-                              </div>
-                            }
-                          />
-                        </td>
-                        <td className="p-3">
-                          <div className="flex items-start gap-1.5 font-bold text-slate-900 text-sm">
-                            <BookOpen className="mt-0.5 size-4 shrink-0" style={{ color: activeShelfLibrary?.color || DEFAULT_LIBRARY_COLOR }} aria-hidden="true" />
-                            <button type="button" onClick={() => setEditingBook(book)} title={t(canEdit(book.libraryId) ? 'editBookTooltip' : 'bookDetailTitle')}
-                              className="text-left hover:underline focus-visible:underline cursor-pointer">{book.title || t('unknownTitle')}</button>
-                          </div>
-                          <div className="text-slate-500">{book.author || t('unknownAuthor')}</div>
-                          {book.translator && (
-                            <div className="text-[11px] text-slate-400 mobile-landscape-hidden">
-                              {t('translationPrefix')}
-                              {book.illustrator && (
-                                <div>{t('illustrationPrefix')} {book.illustrator}</div>
-                              )}{' '}{book.translator}
-                            </div>
-                          )}
-                        </td>
-                        <td className="p-3 max-w-[180px] mobile-portrait-hidden">
-                          {book.genre ? (
-                            <span className="inline-block bg-indigo-50 text-indigo-700 font-semibold px-2 py-0.5 rounded text-[11px] mb-1">
-                              {book.genre}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400 italic block mb-1">{t('noGenre')}</span>
-                          )}
-                          {book.keywords && (
-                            <div className="text-[11px] text-slate-500 truncate" title={book.keywords}>
-                              {book.keywords}
-                            </div>
-                          )}
-                        </td>
-                        {isMobileLandscapeTable && actionsCell}
-                        <td className="p-3 font-mono text-slate-600 mobile-portrait-hidden mobile-landscape-hidden">
-                          {book.isbn || <span className="text-slate-400 italic">{t('noIsbnText')}</span>}
-                        </td>
-                        <td className="p-3 text-center mobile-portrait-hidden mobile-landscape-hidden">
-                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} />
-                        </td>
-                        <td className="p-3 mobile-portrait-hidden">
-                          <div>{book.publishedYear || '-'}</div>
-                          {book.editionNumber && (
-                            <div className="text-[10px] text-slate-400">{book.editionNumber}</div>
-                          )}
-                          <div className="hidden mobile-landscape-only font-mono text-slate-600">
-                            {book.isbn || <span className="text-slate-400 italic">{t('noIsbnText')}</span>}
-                          </div>
-                        </td>
-                        {!isMobileLandscapeTable && actionsCell}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <BookTable
+              books={pageBooks}
+              isMobileLandscapeTable={isMobileLandscapeTable}
+              roundBottom
+              getLibraryColor={() => activeShelfLibrary?.color}
+              renderBookActions={renderBookActions}
+              onBookTitleClick={setEditingBook}
+              canEditBook={(book) => canEdit(book.libraryId)}
+              onBookDeleted={showBookDeleted}
+            />
           </div>
         )}
       </div>
@@ -1286,11 +1166,9 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
 
       {/* EDIT BOOK MODAL */}
       {editingBook && (
-        <ManualBookModal
-          initialData={editingBook}
-          readOnly={!canEdit(editingBook.libraryId)}
+        <BookEditDialog
+          book={editingBook}
           shelfName={activeShelf?.name || ''}
-          onSave={handleSaveEditedBook}
           onClose={() => setEditingBook(null)}
         />
       )}

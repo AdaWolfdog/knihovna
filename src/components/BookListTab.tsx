@@ -1,33 +1,32 @@
 import { useDatabase } from '../db/DatabaseContext';
 import { BackToTop } from './BackToTop';
-import { BookCoverImage } from './BookCoverImage';
-import { attachStickyBookTable } from './stickyBookTable';
 import { BookActions } from './BookActions';
 import { MoveBookDialog } from './MoveBookDialog';
 import { BookActionSuccess, type BookSuccessMessage } from './BookActionSuccess';
+import { BookTable } from './BookTable';
 import { BookGallery } from './BookGallery';
 import { BookViewToolbar } from './BookViewToolbar';
 import { BookActionsHelpButton, SectionHelpButton } from './BookActionsHelp';
 import { useBookView } from './useBookView';
 import { useMobileLandscapeTable } from './useMobileLandscapeTable';
-import { DEFAULT_LIBRARY_COLOR } from './libraryColors';
-import { BookQuantityControl } from './BookQuantityControl';
 import React, { useEffect, useState, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { deleteBook, type Book } from '../db/db';
-import { exportToXLSX, exportToCSV, prepareExportData } from '../services/exportService';
-import { Search, BookOpen, FileSpreadsheet, FileText, Filter, Image as ImageIcon, Smartphone } from 'lucide-react';
-import { ManualBookModal } from './ManualBookModal';
+import { Search, BookOpen, FileSpreadsheet, FileText, Filter } from 'lucide-react';
+import { BookEditDialog } from './BookEditDialog';
 import { useLanguage } from '../i18n';
 
+const EMPTY_BOOKS: Book[] = [];
+
 export const BookListTab: React.FC = () => {
-  const { t, translateDynamic } = useLanguage();
+  const { t } = useLanguage();
   const { db, canEdit } = useDatabase();
   const isMobileLandscapeTable = useMobileLandscapeTable();
-  const books = useLiveQuery(() => db.books.toArray(), []) || [];
-  const libraries = useLiveQuery(() => db.libraries.toArray(), []) || [];
-  const rooms = useLiveQuery(() => db.rooms.toArray(), []) || [];
-  const shelves = useLiveQuery(() => db.shelves.toArray(), []) || [];
+  const loadedBooks = useLiveQuery(() => db.books.toArray(), [db]);
+  const books = loadedBooks ?? EMPTY_BOOKS;
+  const libraries = useLiveQuery(() => db.libraries.toArray(), [db]) || [];
+  const rooms = useLiveQuery(() => db.rooms.toArray(), [db]) || [];
+  const shelves = useLiveQuery(() => db.shelves.toArray(), [db]) || [];
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchDraft, setSearchDraft] = useState('');
@@ -58,6 +57,7 @@ export const BookListTab: React.FC = () => {
 
   // Filter logic
   const filteredBooks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return books.filter((book) => {
       // Library filter
       if (selectedLibraryFilter !== 'all' && book.libraryId !== selectedLibraryFilter) return false;
@@ -67,8 +67,7 @@ export const BookListTab: React.FC = () => {
       if (selectedShelfFilter !== 'all' && book.shelfId !== selectedShelfFilter) return false;
 
       // Text search query
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
+      if (q) {
         const matchTitle = book.title?.toLowerCase().includes(q);
         const matchAuthor = book.author?.toLowerCase().includes(q);
         const matchIsbn = book.isbn?.toLowerCase().includes(q);
@@ -82,8 +81,8 @@ export const BookListTab: React.FC = () => {
     });
   }, [books, selectedLibraryFilter, selectedRoomFilter, selectedShelfFilter, searchQuery]);
 
-  const bookView = useBookView(filteredBooks);
-  const { view, sortedBooks } = bookView;
+  const bookView = useBookView(filteredBooks, JSON.stringify([selectedLibraryFilter, selectedRoomFilter, selectedShelfFilter, searchQuery]));
+  const { view, pageBooks } = bookView;
   const editableBooks = filteredBooks.filter((book) => book.id !== undefined && canEdit(book.libraryId));
   const selectedBooks = editableBooks.filter((book) => selectedBookIds.has(book.id!));
   const allSelected = editableBooks.length > 0 && selectedBooks.length === editableBooks.length;
@@ -141,17 +140,17 @@ export const BookListTab: React.FC = () => {
     );
   };
 
-  // Export handlers
-  const handleExportXLSX = () => {
+  const exportBooks = async (format: 'xlsx' | 'csv') => {
     if (filteredBooks.length === 0) return alert(t('noBooksToExport'));
-    const exportRows = prepareExportData(filteredBooks, librariesMap, roomsMap, shelvesMap);
-    exportToXLSX(exportRows, `export_knih_${new Date().toISOString().substring(0, 10)}.xlsx`);
-  };
-
-  const handleExportCSV = () => {
-    if (filteredBooks.length === 0) return alert(t('noBooksToExport'));
-    const exportRows = prepareExportData(filteredBooks, librariesMap, roomsMap, shelvesMap);
-    exportToCSV(exportRows, `export_knih_${new Date().toISOString().substring(0, 10)}.csv`);
+    try {
+      const { exportToXLSX, exportToCSV, prepareExportData } = await import('../services/exportService');
+      const exportRows = prepareExportData(filteredBooks, librariesMap, roomsMap, shelvesMap);
+      const save = format === 'xlsx' ? exportToXLSX : exportToCSV;
+      save(exportRows, `export_knih_${new Date().toISOString().slice(0, 10)}.${format}`);
+    } catch (error) {
+      console.error('Failed to export books:', error);
+      alert(t('dbSaveError'));
+    }
   };
 
   // Delete book
@@ -162,27 +161,6 @@ export const BookListTab: React.FC = () => {
     } catch (error) {
       console.error('Failed to delete the book:', error);
       alert(t('dbSaveError'));
-    }
-  };
-
-  // Update book
-  const handleSaveEditedBook = async (updatedFields: {
-    isbn: string;
-    title: string;
-    author: string;
-    publishedYear: string;
-    translator?: string;
-    illustrator?: string;
-    editionNumber?: string;
-    quantity: number;
-    notes?: string;
-    genre?: string;
-    keywords?: string;
-    coverUrl?: string;
-  }) => {
-    if (editingBook && editingBook.id && canEdit(editingBook.libraryId)) {
-      await db.books.update(editingBook.id, updatedFields);
-      setEditingBook(null);
     }
   };
 
@@ -211,8 +189,6 @@ export const BookListTab: React.FC = () => {
     />
   );
 
-  const actionsHeader = <th key="actions" className="p-3 text-right">{t('thActions')}</th>;
-
   return (
     <div className="max-w-6xl mx-auto px-4 pt-4 pb-6 sm:px-6 sm:pt-6 space-y-6">
       {/* Top Header & Export Buttons */}
@@ -229,7 +205,7 @@ export const BookListTab: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2 md:pr-12">
           <button
-            onClick={handleExportXLSX}
+            onClick={() => void exportBooks('xlsx')}
             disabled={filteredBooks.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-on-accent font-medium text-xs rounded-xl transition shadow-sm disabled:opacity-50 cursor-pointer"
           >
@@ -238,7 +214,7 @@ export const BookListTab: React.FC = () => {
           </button>
 
           <button
-            onClick={handleExportCSV}
+            onClick={() => void exportBooks('csv')}
             disabled={filteredBooks.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-on-accent font-medium text-xs rounded-xl transition shadow-sm disabled:opacity-50 cursor-pointer"
           >
@@ -436,13 +412,15 @@ export const BookListTab: React.FC = () => {
         ? ''
         : 'book-table-return-space bg-white rounded-2xl shadow-sm border border-slate-200 overflow-clip'}`}>
         {filteredBooks.length > 0 && <BackToTop />}
-        {filteredBooks.length === 0 ? (
+        {loadedBooks === undefined ? (
+          <p role="status" className="p-12 text-center text-sm text-slate-600">{t('cloudLoading')}</p>
+        ) : filteredBooks.length === 0 ? (
           <div className="p-12 text-center text-slate-400 text-sm">
             {t('noBooksFound')}
           </div>
         ) : view === 'gallery' ? (
           <BookGallery
-            sortedBooks={sortedBooks}
+            sortedBooks={pageBooks}
             isMobileLandscapeTable={isMobileLandscapeTable}
             getLibraryColor={(book) => librariesMap.get(book.libraryId)?.color}
             renderBookActions={renderBookActions}
@@ -453,141 +431,21 @@ export const BookListTab: React.FC = () => {
           />
         ) : (
           <div>
-            {/* Decent mobile orientation banner */}
-            <div className="mobile-portrait-info-banner hidden items-center gap-2 bg-slate-50 border-b border-slate-200 px-4 py-2 text-xs text-slate-600">
-              <Smartphone className="w-4 h-4 text-indigo-500 rotate-90 shrink-0" />
-              <span>{t('orientationHint')}</span>
-            </div>
-
-            <div className="book-table-sticky" aria-hidden="true" inert />
-            <div className="relative overflow-x-auto">
-              <table ref={attachStickyBookTable} className="w-full text-left text-xs text-slate-700">
-                <thead className="relative z-10 bg-slate-50 text-slate-500 uppercase font-semibold shadow-[0_1px_0_var(--color-slate-200)]">
-                  <tr>
-                    <th className="p-3 w-14 text-center mobile-portrait-hidden">{t('thCover')}</th>
-                    <th className="p-3">{t('thTitleAuthor')}</th>
-                    <th className="p-3 mobile-portrait-hidden">
-                      <span className="mobile-landscape-hidden">{t('thGenreKeywords')}</span>
-                      <span className="hidden mobile-landscape-only">
-                        {translateDynamic(t('formLabelGenre'))}<br />
-                        {translateDynamic(t('formLabelKeywords'))}
-                      </span>
-                    </th>
-                    {isMobileLandscapeTable && actionsHeader}
-                    <th className="p-3 mobile-portrait-hidden mobile-landscape-hidden">{t('thIsbn')}</th>
-                    <th className="p-3 mobile-portrait-hidden">
-                      <span className="mobile-landscape-hidden">{t('thLocation')}</span>
-                      <span className="hidden mobile-landscape-only">{t('thLocationLandscape')}</span>
-                    </th>
-                    <th className="p-3 text-center mobile-portrait-hidden mobile-landscape-hidden">{t('thQuantity')}</th>
-                    <th className="p-3 mobile-portrait-hidden">
-                      <span className="mobile-landscape-hidden">{t('thYearEdition')}</span>
-                      <span className="hidden mobile-landscape-only">{t('thEditionIsbnLandscape')}</span>
-                    </th>
-                    {!isMobileLandscapeTable && actionsHeader}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {sortedBooks.map((book) => {
-                    const lib = librariesMap.get(book.libraryId);
-                    const room = roomsMap.get(book.roomId);
-                    const shelf = shelvesMap.get(book.shelfId);
-                    const libColor = lib?.color || DEFAULT_LIBRARY_COLOR;
-
-                    const actionsCell = (
-                      <td key="actions" className="p-3 text-right">
-                        <div className="flex flex-col items-end gap-1.5">
-                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} compact="portrait" />
-
-                          {renderBookActions(book)}
-                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} compact="landscape" />
-                        </div>
-                      </td>
-                    );
-
-                    return (
-                      <tr key={book.id} className="hover:bg-slate-50/80 transition">
-                        <td className="p-3 text-center mobile-portrait-hidden">
-                          <BookCoverImage
-                            src={book.coverUrl}
-                            alt={book.title}
-                            className="w-10 h-14 object-cover rounded-md border border-slate-200 shadow-xs mx-auto bg-slate-200"
-                            fallback={
-                              <div className="w-10 h-14 bg-slate-100 border border-slate-200 rounded-md flex items-center justify-center text-slate-400 mx-auto">
-                                <ImageIcon className="w-5 h-5 stroke-1" />
-                              </div>
-                            }
-                          />
-                        </td>
-                        <td className="p-3">
-                          <div className="flex items-start gap-1.5 font-bold text-slate-900 text-sm">
-                            {renderSelection(book)}
-                            <BookOpen className="mt-0.5 size-4 shrink-0" style={{ color: libColor }} aria-hidden="true" />
-                            <button type="button" onClick={() => setEditingBook(book)} title={t(canEdit(book.libraryId) ? 'editBookTooltip' : 'bookDetailTitle')}
-                              className="text-left hover:underline focus-visible:underline cursor-pointer">{book.title || t('unknownTitle')}</button>
-                          </div>
-                          <div className="text-slate-500">{book.author || t('unknownAuthor')}</div>
-                          {book.translator && (
-                            <div className="text-[11px] text-slate-400 mobile-landscape-hidden">
-                              {t('translationPrefix')}
-                              {book.illustrator && (
-                                <div>{t('illustrationPrefix')} {book.illustrator}</div>
-                              )}{' '}{book.translator}
-                            </div>
-                          )}
-                        </td>
-                        <td className="p-3 max-w-[180px] mobile-portrait-hidden">
-                          {book.genre ? (
-                            <span className="inline-block bg-indigo-50 text-indigo-700 font-semibold px-2 py-0.5 rounded text-[11px] mb-1">
-                              {book.genre}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400 italic block mb-1">{t('noGenre')}</span>
-                          )}
-                          {book.keywords && (
-                            <div className="text-[11px] text-slate-500 truncate" title={book.keywords}>
-                              {book.keywords}
-                            </div>
-                          )}
-                        </td>
-                        {isMobileLandscapeTable && actionsCell}
-                        <td className="p-3 font-mono text-slate-600 mobile-portrait-hidden mobile-landscape-hidden">
-                          {book.isbn || <span className="text-slate-400 italic">{t('noIsbnText')}</span>}
-                        </td>
-                        <td className="p-3 mobile-portrait-hidden">
-                          <div className="flex items-center gap-1.5 mobile-landscape-location">
-                            <span className="contents mobile-landscape-location-line">
-                              <span
-                                className="w-2.5 h-2.5 rounded-full shrink-0 inline-block"
-                                style={{ backgroundColor: libColor }}
-                              />
-                              <span className="font-medium text-slate-800">{lib?.name || '?'}</span>
-                            </span>
-                            <span className="contents mobile-landscape-location-line">
-                              <span><span className="mobile-landscape-hidden">&rarr; </span>{room?.name || '?'} &rarr;</span>
-                              <span className="font-semibold text-indigo-600">{shelf?.name || '?'}</span>
-                            </span>
-                          </div>
-                        </td>
-                        <td className="p-3 text-center mobile-portrait-hidden mobile-landscape-hidden">
-                          <BookQuantityControl book={book} onBookDeleted={showBookDeleted} />
-                        </td>
-                        <td className="p-3 mobile-portrait-hidden">
-                          <div>{book.publishedYear || '-'}</div>
-                          {book.editionNumber && (
-                            <div className="text-[10px] text-slate-400">{book.editionNumber}</div>
-                          )}
-                          <div className="hidden mobile-landscape-only font-mono text-slate-600">
-                            {book.isbn || <span className="text-slate-400 italic">{t('noIsbnText')}</span>}
-                          </div>
-                        </td>
-                        {!isMobileLandscapeTable && actionsCell}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <BookTable
+              books={pageBooks}
+              isMobileLandscapeTable={isMobileLandscapeTable}
+              getLibraryColor={(book) => librariesMap.get(book.libraryId)?.color}
+              getLocation={(book) => ({
+                library: librariesMap.get(book.libraryId)?.name,
+                room: roomsMap.get(book.roomId)?.name,
+                shelf: shelvesMap.get(book.shelfId)?.name,
+              })}
+              renderSelection={renderSelection}
+              renderBookActions={renderBookActions}
+              onBookTitleClick={setEditingBook}
+              canEditBook={(book) => canEdit(book.libraryId)}
+              onBookDeleted={showBookDeleted}
+            />
           </div>
         )}
       </div>
@@ -620,11 +478,9 @@ export const BookListTab: React.FC = () => {
 
       {/* EDIT BOOK MODAL */}
       {editingBook && (
-        <ManualBookModal
-          initialData={editingBook}
-          readOnly={!canEdit(editingBook.libraryId)}
+        <BookEditDialog
+          book={editingBook}
           shelfName={shelvesMap.get(editingBook.shelfId)?.name || ''}
-          onSave={handleSaveEditedBook}
           onClose={() => setEditingBook(null)}
         />
       )}

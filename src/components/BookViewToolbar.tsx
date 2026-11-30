@@ -4,12 +4,12 @@ import { useLanguage } from '../i18n';
 import { BookSortMenu } from './BookSortMenu';
 import type { useBookView } from './useBookView';
 
-type BookViewToolbarProps = Omit<ReturnType<typeof useBookView>, 'sortedBooks'> & {
+type BookViewToolbarProps = Omit<ReturnType<typeof useBookView>, 'pageBooks'> & {
   afterView?: ReactNode;
   beforeView?: ReactNode;
 };
 
-export function BookViewToolbar({ view, setView, sortCriterion, setSortCriterion, sortDirection, setSortDirection, afterView, beforeView }: BookViewToolbarProps) {
+export function BookViewToolbar({ view, setView, sortCriterion, setSortCriterion, sortDirection, setSortDirection, page, pageCount, setPage, afterView, beforeView }: BookViewToolbarProps) {
   const { t } = useLanguage();
 
   return (
@@ -20,8 +20,17 @@ export function BookViewToolbar({ view, setView, sortCriterion, setSortCriterion
         onCriterionChange={setSortCriterion}
         onDirectionChange={setSortDirection}
       />
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         {beforeView}
+        {pageCount > 1 && (
+          <div className="flex items-center gap-2">
+            <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}
+              aria-label={t('bookPagePrevious')} className="rounded-lg border border-slate-300 px-2 py-1 disabled:opacity-40">‹</button>
+            <span role="status" className="whitespace-nowrap text-sm">{t('bookPageStatus', { page, total: pageCount })}</span>
+            <button type="button" disabled={page === pageCount} onClick={() => setPage(page + 1)}
+              aria-label={t('bookPageNext')} className="rounded-lg border border-slate-300 px-2 py-1 disabled:opacity-40">›</button>
+          </div>
+        )}
         <div role="group" aria-label={t('bookViewLabel')} className="flex shrink-0 gap-1.5">
           {([
             ['list', List, t('bookViewList')],

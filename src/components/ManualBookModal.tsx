@@ -1,7 +1,7 @@
 import { BookCoverImage } from './BookCoverImage';
 import React, { useState, useRef } from 'react';
-import type { Book } from '../db/db';
-import { toIsbn13 } from '../services/isbnService';
+import type { Book, BookEditFields } from '../db/db';
+import { toIsbn13 } from '../services/bookIsbn';
 import { X, Save, BookPlus, Camera, Upload, Image as ImageIcon } from 'lucide-react';
 import { useLanguage } from '../i18n';
 
@@ -13,20 +13,7 @@ interface ManualBookModalProps {
   saving?: boolean;
   readOnly?: boolean;
   saveError?: string;
-  onSave: (bookData: {
-    isbn: string;
-    title: string;
-    author: string;
-    publishedYear: string;
-    translator?: string;
-    illustrator?: string;
-    editionNumber?: string;
-    quantity: number;
-    notes?: string;
-    genre?: string;
-    keywords?: string;
-    coverUrl?: string;
-  }) => void;
+  onSave: (bookData: BookEditFields) => void;
   onClose: () => void;
 }
 

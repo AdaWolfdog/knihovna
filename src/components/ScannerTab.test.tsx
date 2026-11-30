@@ -31,13 +31,7 @@ vi.mock('@zxing/library', () => {
         { deviceId: 'cam-main', label: 'Back Camera 1x' },
         { deviceId: 'cam-wide', label: 'Back Camera Ultra Wide' },
       ]);
-      decodeFromVideoDevice = vi.fn().mockImplementation((deviceId, videoEl, cb) => {
-        scanCallback = cb;
-        return new Promise((_, reject) => {
-          decodeReject = reject;
-        });
-      });
-      decodeFromConstraints = vi.fn().mockImplementation((constraints, videoEl, cb) => {
+      decodeFromStream = vi.fn().mockImplementation((_stream, _video, cb) => {
         scanCallback = cb;
         return new Promise((_, reject) => {
           decodeReject = reject;
@@ -74,6 +68,9 @@ describe('ScannerTab component real workflow', () => {
       close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
     });
     localStorage.setItem('knihovnik_scan_guide_seen', '1');
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {
+      mediaDevices: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [] }) },
+    }));
     booksStore = [];
     nextBookId = 1;
     scanCallback = null;
@@ -141,6 +138,7 @@ describe('ScannerTab component real workflow', () => {
     container.remove();
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('opens the guide from the camera preview and allows manual entry without opening the camera', async () => {
@@ -411,6 +409,50 @@ describe('ScannerTab component real workflow', () => {
     expect(container.textContent).toContain('Čtečka byla restartována a je připravena.');
   });
 
+  it('stops a stream that arrives after leaving the scanner', async () => {
+    let finishMediaRequest;
+    const stop = vi.fn();
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockImplementation(() => new Promise((resolve) => {
+      finishMediaRequest = () => resolve({ getTracks: () => [{ stop }] });
+    }));
+    await act(async () => root.render(<ScannerTab activeShelfId={10} onNavigateToStructure={() => {}} />));
+    const launch = [...container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('Spustit skenování'));
+    await act(async () => launch?.click());
+    expect(finishMediaRequest).toBeDefined();
+
+    await act(async () => root.render(null));
+    await act(async () => finishMediaRequest());
+    expect(stop).toHaveBeenCalled();
+    expect(scanCallback).toBeNull();
+  });
+
+  it('cancels a catalog request on leave and ignores even a late successful response', async () => {
+    let finishLookup;
+    let lookupSignal;
+    vi.spyOn(isbnService, 'lookupBookByIsbnDetailed').mockImplementation((_isbn, signal) => new Promise((resolve) => {
+      lookupSignal = signal;
+      finishLookup = () => resolve({
+        metadata: { isbn: '9788025703670', title: 'Kniha', author: '', publishedYear: '' },
+        isNetworkError: false,
+      });
+    }));
+    await act(async () => root.render(<ScannerTab activeShelfId={10} onNavigateToStructure={() => {}} />));
+    const fastMode = [...container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('Zapnout rychlé skenování'));
+    await act(async () => fastMode?.click());
+    const launch = [...container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('Spustit skenování'));
+    await act(async () => launch?.click());
+    await act(async () => { void scanCallback!({ getText: () => '9788025703670' }); });
+    expect(lookupSignal.aborted).toBe(false);
+
+    await act(async () => root.render(null));
+    expect(lookupSignal.aborted).toBe(true);
+    await act(async () => finishLookup());
+    expect(booksStore).toEqual([]);
+  });
+
   it('handles asynchronous camera startup failure and sets error message', async () => {
     await act(async () => {
       root.render(<ScannerTab activeShelfId={10} onNavigateToStructure={() => {}} />);
@@ -435,14 +477,14 @@ describe('ScannerTab component real workflow', () => {
     expect(container.textContent).toContain('Resetovat čtečku');
   });
 
-  it('shows duplicate modal in fast scan mode and displays thumbs-up cat overlay upon confirmation', async () => {
+  it('confirms equivalent ISBNs immediately in fast scan mode and increments the existing copy count', async () => {
     // Pre-populate DB with existing book on shelf 10
     booksStore.push({
       id: 1,
       libraryId: 30,
       roomId: 20,
       shelfId: 10,
-      isbn: '9788025703670',
+      isbn: '8025703673',
       title: 'Životy slavných',
       author: 'Jean de Nostredame',
       publishedYear: '2011',
@@ -450,7 +492,7 @@ describe('ScannerTab component real workflow', () => {
       scannedAt: new Date(),
     });
 
-    vi.spyOn(isbnService, 'lookupBookByIsbnDetailed').mockResolvedValue({
+    const lookup = vi.spyOn(isbnService, 'lookupBookByIsbnDetailed').mockResolvedValue({
       metadata: {
         isbn: '9788025703670',
         title: 'Životy slavných',
@@ -488,6 +530,7 @@ describe('ScannerTab component real workflow', () => {
     // Duplicate modal must appear even in fast mode!
     expect(container.textContent).toContain('Kniha již existuje v databázi!');
     expect(container.textContent).toContain('Stávající počet na polici:');
+    expect(lookup).not.toHaveBeenCalled();
 
     // Confirm duplicate (+1 piece)
     const addExemplarBtn = Array.from(container.querySelectorAll('button')).find((b) =>

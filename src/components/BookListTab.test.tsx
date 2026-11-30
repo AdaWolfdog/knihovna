@@ -52,7 +52,7 @@ it('switches between the table and the gallery while preserving the active filte
       expect(container.querySelector(`#${id}`)).not.toBeNull();
     }
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Čaj');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, '  Čaj  ');
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(container.querySelectorAll('tbody tr')).toHaveLength(2);
@@ -72,7 +72,7 @@ it('switches between the table and the gallery while preserving the active filte
 
     await act(async () => list.click());
     expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
-    expect(search.value).toBe('Čaj');
+    expect(search.value).toBe('  Čaj  ');
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
@@ -138,6 +138,42 @@ it('sorts the list and gallery using both groups in the sort menu', async () => 
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     expect(sort.getAttribute('aria-expanded')).toBe('false');
     expect(menu.hidden).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
+it('renders one page at a time in both views while reaching the end of the collection', async () => {
+  const books: Book[] = Array.from({ length: 53 }, (_, index) => ({
+    id: index + 1,
+    title: `Kniha ${index + 1}`,
+    author: '',
+    publishedYear: '',
+    isbn: '',
+    libraryId: 1,
+    roomId: 1,
+    shelfId: 1,
+    quantity: 1,
+    scannedAt: new Date(),
+  }));
+  vi.spyOn(db.books, 'toArray').mockReturnValue(books as unknown as ReturnType<typeof db.books.toArray>);
+  vi.spyOn(db.libraries, 'toArray').mockReturnValue([] as unknown as ReturnType<typeof db.libraries.toArray>);
+  vi.spyOn(db.rooms, 'toArray').mockReturnValue([] as unknown as ReturnType<typeof db.rooms.toArray>);
+  vi.spyOn(db.shelves, 'toArray').mockReturnValue([] as unknown as ReturnType<typeof db.shelves.toArray>);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+
+  try {
+    await act(async () => root.render(<BookListTab />));
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(50);
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Další stránka"]')?.click());
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(3);
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Dlaždice"]')?.click());
+    expect(container.querySelectorAll('ul li')).toHaveLength(3);
+    expect(container.textContent).toContain('Kniha 53');
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

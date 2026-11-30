@@ -74,7 +74,13 @@ describe('LibraryManager shelf books section', () => {
     });
 
     vi.spyOn(db.books, 'get').mockImplementation(async (id) => booksStore.find((book) => book.id === id));
-    vi.spyOn(db.books, 'toArray').mockImplementation(() => [...booksStore] as any);
+    vi.spyOn(db.books, 'each').mockImplementation((visit) => {
+      booksStore.forEach(visit);
+      return { then: (project) => project() } as any;
+    });
+    vi.spyOn(db.books, 'where').mockImplementation((index) => ({
+      equals: (key) => ({ toArray: () => booksStore.filter((book) => book[index] === key) }),
+    }) as any);
 
     vi.spyOn(db.books, 'update').mockImplementation(async (id: any, changes: any) => {
       const idx = booksStore.findIndex((b) => b.id === id);

@@ -1,8 +1,9 @@
 import { useDatabase } from '../db/DatabaseContext';
 import { BookCoverImage } from './BookCoverImage';
-import React, { useEffect, useRef, useState } from 'react';
-import { BrowserMultiFormatReader, BarcodeFormat, DecodeHintType } from '@zxing/library';
-import { getMissingBookDetails, lookupBookByIsbnDetailed, normalizeIsbn } from '../services/isbnService';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { BrowserMultiFormatReader } from '@zxing/library';
+import { getMissingBookDetails, lookupBookByIsbnDetailed, normalizeIsbn, type CatalogLookupResult } from '../services/isbnService';
+import { canonicalBookIsbn } from '../services/bookIsbn';
 import { isValidIsbnChecksum, recognizeIsbnFromSource } from '../services/isbnOcrService';
 import { type Book } from '../db/db';
 import { Camera, Search, CheckCircle, AlertCircle, RefreshCw, BookPlus, Zap, SkipForward, ArrowRight, Image as ImageIcon, RotateCcw, Edit3, Info } from 'lucide-react';
@@ -29,6 +30,10 @@ const panelHelp = {
   recent: { title: 'recentScansHeading', description: 'recentScansHelp' },
   manual: { title: 'manualIsbnHeading', description: 'manualIsbnHelp' },
 } as const;
+
+function bookScanKey(isbn: string): string {
+  return canonicalBookIsbn(isbn) ?? normalizeIsbn(isbn).toUpperCase();
+}
 
 function hasCameraFrame(video: HTMLVideoElement | null): video is HTMLVideoElement {
   return Boolean(video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
@@ -109,6 +114,11 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const [ocrErrorState, setOcrErrorState] = useState<'initial_failure' | 'persistent_failure' | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const ocrControllerRef = useRef<AbortController | null>(null);
+  const lookupRef = useRef<AbortController | null>(null);
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const modalReleaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zxingReaderRef = useRef<BrowserMultiFormatReader | null>(null);
   const isProcessingRef = useRef<boolean>(false);
   const isModalOpenRef = useRef<boolean>(false);
@@ -169,8 +179,10 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const releaseModalLock = () => {
     isModalOpenRef.current = false;
     setModalSaveError(undefined);
-    setTimeout(() => {
-      isProcessingRef.current = false;
+    if (modalReleaseTimerRef.current !== null) clearTimeout(modalReleaseTimerRef.current);
+    modalReleaseTimerRef.current = setTimeout(() => {
+      modalReleaseTimerRef.current = null;
+      if (!lookupRef.current && !isModalOpenRef.current) isProcessingRef.current = false;
     }, 400);
   };
 
@@ -185,8 +197,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     const loadShelf = async () => {
       const shelf = await db.shelves.get(activeShelfId);
       if (shelf) {
-        const room = await db.rooms.get(shelf.roomId);
-        const library = await db.libraries.get(shelf.libraryId);
+        const [room, library] = await Promise.all([db.rooms.get(shelf.roomId), db.libraries.get(shelf.libraryId)]);
         if (!cancelled && room && library) {
           setShelfDetails({
             shelfId: activeShelfId,
@@ -198,15 +209,26 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           });
         }
       }
+      if (!cancelled && !shelf) setShelfDetails(null);
     };
     void loadShelf().catch((error: unknown) => {
       if (!cancelled) console.error('Failed to load the target shelf:', error);
     });
     return () => { cancelled = true; };
-  }, [activeShelfId]);
+  }, [activeShelfId, db]);
 
   const stopCamera = () => {
     cameraSessionRef.current += 1;
+    ocrControllerRef.current?.abort();
+    ocrControllerRef.current = null;
+    lookupRef.current?.abort();
+    lookupRef.current = null;
+    setLoading(false);
+    isProcessingRef.current = isModalOpenRef.current;
+    if (restartTimerRef.current !== null) clearTimeout(restartTimerRef.current);
+    if (modalReleaseTimerRef.current !== null) clearTimeout(modalReleaseTimerRef.current);
+    restartTimerRef.current = null;
+    modalReleaseTimerRef.current = null;
     readingSinceRef.current = null;
     setStatusMessage((current) => current?.camera ? null : current);
     if (fastSuccessTimeoutRef.current !== null) {
@@ -226,11 +248,10 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         console.error('Error stopping camera:', err);
       }
     }
-    if (videoRef.current && videoRef.current.srcObject) {
-      const stream = videoRef.current.srcObject as MediaStream;
-      stream.getTracks().forEach((track) => track.stop());
-      videoRef.current.srcObject = null;
-    }
+    zxingReaderRef.current = null;
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
     setIsScanning(false);
   };
 
@@ -248,12 +269,12 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     }, 3000);
   };
 
-  // Clean up ZXing on unmount
-  useEffect(() => {
+  // Cancel work as soon as navigation or a target change commits.
+  useLayoutEffect(() => {
     return () => {
       stopCamera();
     };
-  }, []);
+  }, [activeShelfId, db]);
 
   // Safe manual reset for user if camera or lock ever gets stuck
   const handleResetScanner = async () => {
@@ -268,10 +289,11 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     setNetworkErrorIsbnBanner(null);
     setUnrecognizedIsbnBanner(null);
 
+    stopCamera();
     if (isScanning) {
-      stopCamera();
-      setTimeout(() => {
-        startCamera();
+      restartTimerRef.current = setTimeout(() => {
+        restartTimerRef.current = null;
+        void startCamera();
       }, 300);
     }
 
@@ -298,7 +320,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     pendingOcrSessionRef.current = session;
     let recognizedIsbn: string | null = null;
     try {
-      recognizedIsbn = await recognizeIsbnFromSource(video);
+      recognizedIsbn = await recognizeIsbnFromSource(video, ocrControllerRef.current?.signal);
     } catch (error) {
       console.warn('OCR scan attempt warning:', error);
     } finally {
@@ -309,18 +331,18 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       || !hasCameraFrame(video) || isProcessingRef.current || isModalOpenRef.current) return;
 
     if (recognizedIsbn) {
-      const clean = normalizeIsbn(recognizedIsbn);
+      const isbnKey = bookScanKey(recognizedIsbn);
       const readAt = Date.now();
       readingSinceRef.current = readAt;
-      if (clean === lastScannedIsbnRef.current && readAt - lastScanTimeRef.current < 2500) return;
+      if (isbnKey === lastScannedIsbnRef.current && readAt - lastScanTimeRef.current < 2500) return;
 
       isProcessingRef.current = true;
       lastScanTimeRef.current = readAt;
-      lastScannedIsbnRef.current = clean;
+      lastScannedIsbnRef.current = isbnKey;
       ocrAttemptCountRef.current = 0;
       setOcrErrorState(null);
       try {
-        await handleProcessIsbn(clean);
+        await handleProcessIsbn(recognizedIsbn);
       } catch (error) {
         console.warn('OCR scan attempt warning:', error);
       }
@@ -352,28 +374,26 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
   // Toggle Camera Scanning using high-performance ZXing
   const startCamera = async () => {
-    if (!activeShelfIdRef.current) return;
+    if (!activeShelfIdRef.current || ocrControllerRef.current) return;
+    if (restartTimerRef.current !== null) clearTimeout(restartTimerRef.current);
+    restartTimerRef.current = null;
     const session = ++cameraSessionRef.current;
+    ocrControllerRef.current = new AbortController();
     readingSinceRef.current = null;
+    setIsScanning(true);
+    setHasScannerError(false);
+    setStatusMessage({ type: 'info', camera: true, text: t('cameraStarting') });
 
     try {
-      if (!zxingReaderRef.current) {
-        const hints = new Map();
-        hints.set(DecodeHintType.POSSIBLE_FORMATS, [
-          BarcodeFormat.EAN_13,
-          BarcodeFormat.EAN_8,
-          BarcodeFormat.UPC_A,
-          BarcodeFormat.UPC_E,
-          BarcodeFormat.CODE_128,
-          BarcodeFormat.QR_CODE,
-        ]);
-
-        zxingReaderRef.current = new BrowserMultiFormatReader(hints, 100);
-      }
-
-      setIsScanning(true);
-      setHasScannerError(false);
-      setStatusMessage({ type: 'info', camera: true, text: t('cameraStarting') });
+      const { BrowserMultiFormatReader, BarcodeFormat, DecodeHintType } = await import('@zxing/library');
+      if (session !== cameraSessionRef.current) return;
+      const hints = new Map();
+      hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+        BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A,
+        BarcodeFormat.UPC_E, BarcodeFormat.CODE_128, BarcodeFormat.QR_CODE,
+      ]);
+      const reader = new BrowserMultiFormatReader(hints, 100);
+      zxingReaderRef.current = reader;
 
       if (ocrIntervalRef.current) {
         clearInterval(ocrIntervalRef.current);
@@ -382,17 +402,15 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         void runOcrCheck(session);
       }, 1200);
 
-      const constraints: MediaStreamConstraints = {
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
+      const constraints: MediaTrackConstraints = {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
       };
 
       let selectedDeviceId: string | null = null;
       try {
-        const videoInputDevices = await zxingReaderRef.current.listVideoInputDevices();
+        const videoInputDevices = await reader.listVideoInputDevices();
         if (videoInputDevices && videoInputDevices.length > 0) {
           const rearCameras = videoInputDevices.filter((d) =>
             /back|rear|environment/i.test(d.label)
@@ -413,10 +431,11 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           const decodedText = result.getText();
           const now = Date.now();
           const cleanIsbn = normalizeIsbn(decodedText);
+          const isbnKey = bookScanKey(cleanIsbn);
           if (isValidIsbnChecksum(cleanIsbn)) readingSinceRef.current = now;
 
           if (
-            cleanIsbn === lastScannedIsbnRef.current &&
+            isbnKey === lastScannedIsbnRef.current &&
             now - lastScanTimeRef.current < 2500
           ) {
             return;
@@ -424,7 +443,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
           isProcessingRef.current = true;
           lastScanTimeRef.current = now;
-          lastScannedIsbnRef.current = cleanIsbn;
+          lastScannedIsbnRef.current = isbnKey;
           ocrAttemptCountRef.current = 0;
           setOcrErrorState(null);
 
@@ -439,45 +458,18 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         }
       };
 
-      if (videoRef.current) {
-        const decodePromise = selectedDeviceId
-          ? zxingReaderRef.current.decodeFromVideoDevice(
-              selectedDeviceId,
-              videoRef.current,
-              onResultCallback
-            )
-          : zxingReaderRef.current.decodeFromConstraints(
-              constraints,
-              videoRef.current,
-              onResultCallback
-            );
-
-        if (decodePromise && typeof decodePromise.catch === 'function') {
-          decodePromise.catch((err: any) => {
-            if (session === cameraSessionRef.current && isFastScanModeRef.current) fastHadError.current = true;
-            if (session !== cameraSessionRef.current) return;
-            console.error('Async camera startup failure:', err);
-            stopCamera();
-            setHasScannerError(true);
-            const errorMessage = typeof err === 'string' ? err : err?.message || '';
-            if (errorMessage.toLowerCase().includes('notallowed') || errorMessage.toLowerCase().includes('permission')) {
-              setStatusMessage({
-                type: 'error',
-                text: t('cameraErrorPermission'),
-              });
-            } else {
-              setStatusMessage({
-                type: 'error',
-                text: t('cameraErrorGeneral', { err: errorMessage || 'error' }),
-              });
-            }
-          });
-        }
+      if (selectedDeviceId) constraints.deviceId = { exact: selectedDeviceId };
+      const stream = await navigator.mediaDevices.getUserMedia({ video: constraints });
+      const video = videoRef.current;
+      if (session !== cameraSessionRef.current || !video) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
       }
 
-      if (session === cameraSessionRef.current) {
-        setStatusMessage({ type: 'info', camera: true, text: t('cameraActiveTip') });
-      }
+      cameraStreamRef.current = stream;
+      setStatusMessage({ type: 'info', camera: true, text: t('cameraActiveTip') });
+      await reader.decodeFromStream(stream, video, onResultCallback);
+      if (session !== cameraSessionRef.current) reader.reset();
     } catch (err: any) {
       if (session !== cameraSessionRef.current) return;
       console.error('Error starting camera:', err);
@@ -485,7 +477,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       stopCamera();
       setHasScannerError(true);
       const errorMessage = typeof err === 'string' ? err : err?.message || '';
-      if (errorMessage.toLowerCase().includes('notallowed') || errorMessage.toLowerCase().includes('permission')) {
+      if (err?.name === 'NotAllowedError' || errorMessage.toLowerCase().includes('notallowed') || errorMessage.toLowerCase().includes('permission')) {
         setStatusMessage({
           type: 'error',
           text: t('cameraErrorPermission'),
@@ -545,16 +537,21 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       return;
     }
 
+    const lookup = new AbortController();
+    lookupRef.current = lookup;
+    const { signal } = lookup;
+    const isbnKey = bookScanKey(cleanIsbn);
     setLoading(true);
     setStatusMessage({ type: 'info', text: t('searchingCatalogFor', { isbn: cleanIsbn }) });
 
     try {
       // 1. If we are currently in "isProcessingSkippedList" mode
       if (isProcessingSkippedListRef.current && skippedIsbnsRef.current.length > 0) {
-        if (skippedIsbnsRef.current.includes(cleanIsbn)) {
+        const skipped = skippedIsbnsRef.current.find((isbn) => bookScanKey(isbn) === isbnKey);
+        if (skipped) {
           setUnrecognizedIsbnBanner(null);
           setNetworkErrorIsbnBanner(null);
-          setManualModalIsbn(cleanIsbn);
+          setManualModalIsbn(skipped);
           setShowManualModal(true);
           setLoading(false);
           return;
@@ -569,29 +566,21 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         }
       }
 
-      // 2. Check if ISBN already exists on SAME shelf vs elsewhere in Library
-      let existingOnSameShelf: Book | undefined;
-      let existingInLibrary: Book | undefined;
-
-      try {
-        existingOnSameShelf = await db.books
-          .where('shelfId')
-          .equals(currentShelfId)
-          .and((b) => normalizeIsbn(b.isbn) === cleanIsbn)
-          .first();
-
-        existingInLibrary = await db.books
-          .where('libraryId')
-          .equals(currentShelfDetails.libraryId)
-          .and((b) => normalizeIsbn(b.isbn) === cleanIsbn)
-          .first();
-      } catch (dbErr) {
-        console.error('Database query error during scan check:', dbErr);
+      const matchesIsbn = (book: Book) => bookScanKey(book.isbn) === isbnKey;
+      const existingOnSameShelf = await db.books.where('shelfId').equals(currentShelfId).and(matchesIsbn).first();
+      if (signal.aborted) return;
+      if (existingOnSameShelf) {
+        setDuplicateBook(existingOnSameShelf);
+        setPendingBookData({ shelfId: currentShelfId, isbn: cleanIsbn, quantity: 1 });
+        return;
       }
 
-      // 3. Lookup online catalog metadata with detailed network vs not-found distinction
-      const existingRef = existingOnSameShelf || existingInLibrary;
-      const lookupResult = await lookupBookByIsbnDetailed(cleanIsbn);
+      const existingInLibrary = await db.books.where('libraryId').equals(currentShelfDetails.libraryId).and(matchesIsbn).first();
+      if (signal.aborted) return;
+      const lookupResult: CatalogLookupResult = existingInLibrary
+        ? { metadata: null, isNetworkError: false }
+        : await lookupBookByIsbnDetailed(cleanIsbn, signal);
+      if (signal.aborted) return;
       const metadata = lookupResult.metadata;
 
       const candidateBook: Partial<Book> = {
@@ -599,30 +588,22 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         roomId: currentShelfDetails.roomId,
         shelfId: currentShelfId,
         isbn: cleanIsbn,
-        title: metadata?.title || existingRef?.title || '',
-        author: metadata?.author || existingRef?.author || '',
-        publishedYear: metadata?.publishedYear || existingRef?.publishedYear || '',
-        translator: metadata?.translator || existingRef?.translator || '',
-        illustrator: metadata?.illustrator || existingRef?.illustrator || '',
-        editionNumber: metadata?.editionNumber || existingRef?.editionNumber || '',
-        genre: existingRef?.genre || metadata?.genre || '',
-        keywords: existingRef?.keywords || metadata?.keywords || '',
-        coverUrl: existingRef?.coverUrl || metadata?.coverUrl || lookupResult.coverUrl || '',
-        publisher: metadata?.publisher || existingRef?.publisher || '',
-        placeOfPublication: metadata?.placeOfPublication || existingRef?.placeOfPublication || '',
-        cnb: metadata?.cnb || existingRef?.cnb || '',
-        physicalDescription: metadata?.physicalDescription || existingRef?.physicalDescription || '',
+        title: metadata?.title || existingInLibrary?.title || '',
+        author: metadata?.author || existingInLibrary?.author || '',
+        publishedYear: metadata?.publishedYear || existingInLibrary?.publishedYear || '',
+        translator: metadata?.translator || existingInLibrary?.translator || '',
+        illustrator: metadata?.illustrator || existingInLibrary?.illustrator || '',
+        editionNumber: metadata?.editionNumber || existingInLibrary?.editionNumber || '',
+        genre: existingInLibrary?.genre || metadata?.genre || '',
+        keywords: existingInLibrary?.keywords || metadata?.keywords || '',
+        coverUrl: existingInLibrary?.coverUrl || metadata?.coverUrl || lookupResult.coverUrl || '',
+        publisher: metadata?.publisher || existingInLibrary?.publisher || '',
+        placeOfPublication: metadata?.placeOfPublication || existingInLibrary?.placeOfPublication || '',
+        cnb: metadata?.cnb || existingInLibrary?.cnb || '',
+        physicalDescription: metadata?.physicalDescription || existingInLibrary?.physicalDescription || '',
         quantity: 1,
         scannedAt: new Date(),
       };
-
-      // Case A: Duplicate on same shelf
-      if (existingOnSameShelf) {
-        setDuplicateBook(existingOnSameShelf);
-        setPendingBookData(candidateBook);
-        setLoading(false);
-        return;
-      }
 
       // Case B: Network/catalog temporary failure (and not found in local library)
       if (!metadata && !existingInLibrary && lookupResult.isNetworkError && !lookupResult.coverUrl) {
@@ -673,8 +654,10 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       if (isFastScanModeRef.current) {
         const saved = await saveBookToDb(
           candidateBook,
-          metadata?.source || (existingInLibrary ? 'Import' : undefined)
+          metadata?.source || (existingInLibrary ? 'Import' : undefined),
+          signal,
         );
+        if (signal.aborted) return;
         if (saved) {
           showFastScanSuccess();
         } else {
@@ -687,18 +670,22 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         });
       }
     } catch (err) {
+      if (signal.aborted) return;
       console.error('Processing ISBN error:', err);
       if (isFastScanModeRef.current) fastHadError.current = true;
       setStatusMessage({ type: 'error', text: t('errorProcessingIsbn') });
       setHasScannerError(true);
       isProcessingRef.current = false;
     } finally {
-      setLoading(false);
+      if (lookupRef.current === lookup) {
+        lookupRef.current = null;
+        setLoading(false);
+      }
     }
   };
 
   const handleSkipIsbn = (isbnToSkip: string) => {
-    if (!skippedIsbns.includes(isbnToSkip)) {
+    if (!skippedIsbns.some((isbn) => bookScanKey(isbn) === bookScanKey(isbnToSkip))) {
       setSkippedIsbns((prev) => [...prev, isbnToSkip]);
     }
     setUnrecognizedIsbnBanner(null);
@@ -743,7 +730,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     }
   };
 
-  const saveBookToDb = async (bookData: Partial<Book>, sourceName?: string): Promise<boolean> => {
+  const saveBookToDb = async (bookData: Partial<Book>, sourceName?: string, signal?: AbortSignal): Promise<boolean> => {
     const currentShelfId = activeShelfIdRef.current;
     const currentShelfDetails = shelfDetailsRef.current;
     if (!currentShelfId || currentShelfDetails?.shelfId !== currentShelfId
@@ -752,16 +739,21 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     }
 
     const cleanIsbn = normalizeIsbn(bookData.isbn || '');
+    const isbnKey = bookScanKey(cleanIsbn);
+    const session = cameraSessionRef.current;
+    const isCurrent = () => !signal?.aborted && session === cameraSessionRef.current
+      && activeShelfIdRef.current === currentShelfId;
 
     try {
-      const { book, isExisting } = await db.transaction('rw', [db.shelves, db.books], async () => {
+      const savedBook = await db.transaction('rw', [db.shelves, db.books], async () => {
         const shelf = await db.shelves.get(currentShelfId);
         if (!shelf) throw new Error('The target shelf no longer exists');
 
-        const existing = cleanIsbn
+        const existing = isbnKey
           ? await db.books.where('shelfId').equals(currentShelfId)
-              .and((book) => normalizeIsbn(book.isbn) === cleanIsbn).first()
+              .and((book) => bookScanKey(book.isbn) === isbnKey).first()
           : undefined;
+        if (!isCurrent()) return undefined;
         const scannedAt = new Date();
         if (existing?.id !== undefined) {
           const quantity = (existing.quantity || 1) + (bookData.quantity || 1);
@@ -800,10 +792,13 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         return { book: { ...newBook, id }, isExisting: false };
       });
 
+      if (!savedBook || !isCurrent()) return false;
+      const { book, isExisting } = savedBook;
       if (isFastScanModeRef.current) fastSaved.current += 1;
       setRecentScans((prev) => [book, ...prev.filter((scan) => scan.id !== book.id)]);
-      if (cleanIsbn && skippedIsbnsRef.current.includes(cleanIsbn)) {
-        const remaining = skippedIsbnsRef.current.filter((i) => i !== cleanIsbn);
+      const skippedIsbns = skippedIsbnsRef.current;
+      const remaining = skippedIsbns.filter((isbn) => bookScanKey(isbn) !== isbnKey);
+      if (remaining.length < skippedIsbns.length) {
         setSkippedIsbns(remaining);
 
         if (remaining.length === 0) {
@@ -842,6 +837,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       });
       return true;
     } catch (dbError) {
+      if (!isCurrent()) return false;
       console.error('Failed to save book to database:', dbError);
       if (isFastScanModeRef.current) fastHadError.current = true;
       setHasScannerError(true);
@@ -856,12 +852,13 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const saveFromModal = async (bookData: Partial<Book>, source?: string) => {
     if (savingRef.current) return false;
 
+    const session = cameraSessionRef.current;
     savingRef.current = true;
     setSaving(true);
     setModalSaveError(undefined);
     try {
       const saved = await saveBookToDb(bookData, source);
-      if (!saved) setModalSaveError(t('dbSaveError'));
+      if (!saved && session === cameraSessionRef.current) setModalSaveError(t('dbSaveError'));
       return saved;
     } finally {
       savingRef.current = false;

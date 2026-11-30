@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest';
-import { isValidIsbnChecksum, extractIsbnFromText } from './isbnOcrService';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { createWorker } from 'tesseract.js';
+import { isValidIsbnChecksum, extractIsbnFromText, recognizeIsbnFromSource, terminateOcrWorker } from './isbnOcrService';
+
+vi.mock('tesseract.js', () => ({ createWorker: vi.fn() }));
 
 describe('isbnOcrService checksum validation', () => {
   it('validates correct ISBN-13 checksums', () => {
@@ -60,5 +63,49 @@ describe('isbnOcrService extraction from text', () => {
   it('ignores invalid numbers even if they look like ISBN', () => {
     const sampleText = 'ISBN 978-80-000-0000-0'; // invalid checksum
     expect(extractIsbnFromText(sampleText)).toBeNull();
+  });
+});
+
+
+describe('OCR worker recovery', () => {
+  const freshWorker = () => ({
+    setParameters: vi.fn().mockResolvedValue(undefined),
+    recognize: vi.fn().mockResolvedValue({ data: { text: 'ISBN: 9788025703670' } }),
+    terminate: vi.fn().mockResolvedValue(undefined),
+  });
+
+  afterEach(async () => {
+    await terminateOcrWorker();
+    vi.mocked(createWorker).mockReset();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('tries worker initialization again after a failure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const worker = freshWorker();
+    vi.mocked(createWorker).mockRejectedValueOnce(new Error('Temporary OCR failure'))
+      .mockResolvedValueOnce(worker as unknown as Awaited<ReturnType<typeof createWorker>>);
+
+    await expect(recognizeIsbnFromSource('image')).resolves.toBeNull();
+    await expect(recognizeIsbnFromSource('image')).resolves.toBe('9788025703670');
+    expect(createWorker).toHaveBeenCalledTimes(2);
+  });
+
+  it('times out hung recognition, releases its worker, and starts a fresh one', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stuckWorker = freshWorker();
+    stuckWorker.recognize.mockImplementation(() => new Promise(() => {}));
+    const replacement = freshWorker();
+    vi.mocked(createWorker).mockResolvedValueOnce(stuckWorker as unknown as Awaited<ReturnType<typeof createWorker>>)
+      .mockResolvedValueOnce(replacement as unknown as Awaited<ReturnType<typeof createWorker>>);
+
+    const recognition = recognizeIsbnFromSource('image');
+    await vi.waitFor(() => expect(stuckWorker.recognize).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(12_000);
+    await expect(recognition).resolves.toBeNull();
+    expect(stuckWorker.terminate).toHaveBeenCalledOnce();
+    await expect(recognizeIsbnFromSource('image')).resolves.toBe('9788025703670');
   });
 });

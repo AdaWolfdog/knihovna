@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { FolderInput } from 'lucide-react';
 import { useDatabase } from '../db/DatabaseContext';
-import type { LibraryDatabase } from '../db/db';
+import { DuplicateMoveError, type DuplicateMoveChoice, type LibraryDatabase } from '../db/db';
 import { useLanguage } from '../i18n';
 
 export interface MoveDestinationLibrary {
@@ -16,7 +16,7 @@ interface MoveLocationDialogProps {
   name: string;
   destinations: readonly MoveDestinationLibrary[];
   availableCopies?: number;
-  onMove: (libraryId: number, roomId: number | undefined, shelfId: number | undefined, quantity: number) => Promise<void>;
+  onMove: (libraryId: number, roomId: number | undefined, shelfId: number | undefined, quantity: number, duplicateChoice: DuplicateMoveChoice) => Promise<void>;
   onClose: () => void;
 }
 
@@ -29,6 +29,7 @@ export function MoveLocationDialog({ kind, title, name, destinations, availableC
   const { db } = useDatabase();
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const pending = useRef(false);
   const [selection, setSelection] = useState(() =>
     kind === 'room' ? emptySelection : lastDestinations.get(db)?.[kind] ?? emptySelection
   );
@@ -36,6 +37,7 @@ export function MoveLocationDialog({ kind, title, name, destinations, availableC
   const [quantityInput, setQuantityInput] = useState(String(availableCopies));
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [duplicate, setDuplicate] = useState<'match' | 'conflict'>();
   const selectedLibrary = destinations.find((library) => String(library.id) === libraryId);
   const selectedRoom = selectedLibrary?.rooms.find((room) => String(room.id) === roomId);
   const selectedShelf = selectedRoom?.shelves?.find((shelf) => String(shelf.id) === shelfId);
@@ -52,19 +54,29 @@ export function MoveLocationDialog({ kind, title, name, destinations, availableC
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!canMove || saving) return;
+    if (!canMove || pending.current) return;
 
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const value = submitter instanceof HTMLButtonElement ? submitter.value : '';
+    const choice = value === 'merge' || value === 'separate' ? value : 'ask';
+    pending.current = true;
     setSaving(true);
     setFailed(false);
     try {
-      await onMove(selectedLibrary.id, selectedRoom?.id, selectedShelf?.id, quantity);
+      await onMove(selectedLibrary.id, selectedRoom?.id, selectedShelf?.id, quantity, choice);
       if (kind !== 'room') {
         lastDestinations.set(db, { ...lastDestinations.get(db), [kind]: selection });
       }
       onClose();
     } catch (error) {
-      console.error('Failed to move library location:', error);
-      setFailed(true);
+      if (error instanceof DuplicateMoveError) {
+        setDuplicate(error.metadataConflict ? 'conflict' : 'match');
+      } else {
+        console.error('Failed to move library location:', error);
+        setFailed(true);
+      }
+    } finally {
+      pending.current = false;
       setSaving(false);
     }
   };
@@ -79,7 +91,7 @@ export function MoveLocationDialog({ kind, title, name, destinations, availableC
       }}
       className="m-auto w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl backdrop:bg-overlay/60 max-[420px]:w-[calc(100%-2rem)]"
     >
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} onChange={() => setDuplicate(undefined)} className="space-y-4">
         <h2 id={id} className="flex items-start gap-2 font-bold [overflow-wrap:anywhere]">
           <FolderInput className="mt-0.5 size-4 shrink-0 text-indigo-600" aria-hidden="true" />
           <span>{title ?? t(titleKey[kind])} · {name}</span>
@@ -154,13 +166,25 @@ export function MoveLocationDialog({ kind, title, name, destinations, availableC
           <p className="text-sm text-slate-600">{t(noDestinationsKey[kind])}</p>
         )}
         {failed && <p role="alert" className="text-sm text-red-700">{t('moveLocationError')}</p>}
+        {duplicate && (
+          <p role="status" className="text-sm text-slate-700">
+            {t(duplicate === 'match' ? 'moveBookDuplicate' : 'moveBookMetadataConflict')}
+          </p>
+        )}
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" onClick={onClose} disabled={saving} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium">
             {t('cancelBtn')}
           </button>
-          <button type="submit" disabled={!canMove || saving} className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-on-accent disabled:opacity-50">
-            {t('moveLocationBtn')}
-          </button>
+          {duplicate && (
+            <button type="submit" value="separate" disabled={!canMove || saving} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-50">
+              {t('moveBookSeparate')}
+            </button>
+          )}
+          {duplicate !== 'conflict' && (
+            <button type="submit" value={duplicate ? 'merge' : 'ask'} disabled={!canMove || saving} className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-on-accent disabled:opacity-50">
+              {t(duplicate ? 'moveBookMerge' : 'moveLocationBtn')}
+            </button>
+          )}
         </div>
       </form>
     </dialog>

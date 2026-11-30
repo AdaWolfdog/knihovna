@@ -3,7 +3,6 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { User } from 'firebase/auth';
 import { useLanguage } from '../i18n';
 import { logOut } from '../firebase/auth';
-import { deleteAccountWithPassword, isAccountClosing } from '../firebase/deleteAccount';
 import { UserRound } from 'lucide-react';
 import { AccountForm } from './AccountForm';
 
@@ -76,6 +75,7 @@ export function AccountPanel({ user, signOutGuard, onSessionChange, onSyncStatus
     setDeletePending(true);
     setDeleteFailed(false);
     try {
+      const { deleteAccountWithPassword, isAccountClosing } = await import('../firebase/deleteAccount');
       if (!canDeleteFresh && !await isAccountClosing(user.uid)) return;
       await deleteAccountWithPassword(deletePassword);
       setDeletePassword('');

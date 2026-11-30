@@ -1,21 +1,22 @@
 import { acceptWelcome, needsWelcome } from './firebase/accountSession';
 import type { User } from 'firebase/auth';
-import { WelcomeScreen } from './components/WelcomeScreen';
-import { EmailVerificationScreen } from './components/EmailVerificationScreen';
 import { DatabaseContext, useDatabase } from './db/DatabaseContext';
 import type { CloudSession, SyncStatus } from './firebase/cloudWorkspace';
+import type { CloudShelfReference } from './firebase/workspaceArchive';
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './db/db';
 import { Header } from './components/Header';
-import { ScannerTab } from './components/ScannerTab';
-import { LibraryManager } from './components/LibraryManager';
-import { BookListTab } from './components/BookListTab';
 import { LanguageProvider, useLanguage } from './i18n';
 
 type Tab = 'scan' | 'structure' | 'books';
 const ACTIVE_TAB_KEY = 'knihovnik_active_tab';
 const WELCOME_SEEN_KEY = 'knihovnik_welcome_seen';
+const ScannerTab = lazy(() => import('./components/ScannerTab').then((module) => ({ default: module.ScannerTab })));
+const LibraryManager = lazy(() => import('./components/LibraryManager').then((module) => ({ default: module.LibraryManager })));
+const BookListTab = lazy(() => import('./components/BookListTab').then((module) => ({ default: module.BookListTab })));
+const WelcomeScreen = lazy(() => import('./components/WelcomeScreen').then((module) => ({ default: module.WelcomeScreen })));
+const EmailVerificationScreen = lazy(() => import('./components/EmailVerificationScreen').then((module) => ({ default: module.EmailVerificationScreen })));
 const AccountPanel = lazy(() => import('./components/AccountPanel').then(({ AccountPanel }) => ({ default: AccountPanel })));
 
 function readActiveTab(): Tab {
@@ -27,13 +28,61 @@ function readActiveTab(): Tab {
   }
 }
 
-function LibraryContent({ tab, setActiveTab, syncStatus }: { tab: Tab; setActiveTab: (tab: Tab) => void; syncStatus: SyncStatus }) {
-  const { db, cloud, canEdit } = useDatabase();
-  const [selectedShelfId, setActiveShelfId] = useState<number | null>(null);
-  const shelves = useLiveQuery(() => db.shelves.toArray(), [db]) || [];
+function readShelfSelection(key: string): unknown {
+  try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; }
+}
 
-  const activeShelf = shelves.find((shelf) => shelf.id === selectedShelfId) ?? shelves[0];
-  const scanShelf = activeShelf && canEdit(activeShelf.libraryId) ? activeShelf : shelves.find((shelf) => canEdit(shelf.libraryId));
+function storeShelfSelection(key: string, selection: number | CloudShelfReference | null) {
+  try {
+    if (selection === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, JSON.stringify(selection));
+  } catch {
+    // Navigation still works when browser storage is unavailable.
+  }
+}
+
+function LibraryContent({ tab, setActiveTab, syncStatus, session }: {
+  tab: Tab;
+  setActiveTab: (tab: Tab) => void;
+  syncStatus: SyncStatus;
+  session: CloudSession | null;
+}) {
+  const { db, canEdit } = useDatabase();
+  const storageKey = 'knihovnik_active_shelf:' + (session?.id ?? db.name);
+  const [savedSelection] = useState(() => readShelfSelection(storageKey));
+  const [selection, setSelection] = useState<{ id: number | null }>();
+  let restoredId: number | undefined;
+  if (session && Array.isArray(savedSelection) && typeof savedSelection[0] === 'string'
+    && Number.isSafeInteger(savedSelection[1])) {
+    restoredId = session.shelfLocalId([savedSelection[0], savedSelection[1]]);
+  } else if (!session && typeof savedSelection === 'number' && Number.isSafeInteger(savedSelection) && savedSelection > 0) {
+    restoredId = savedSelection;
+  }
+  const selectedShelfId = selection ? selection.id : restoredId ?? null;
+  const setActiveShelfId = (id: number | null) => {
+    setSelection({ id });
+    if (!session || id === null) storeShelfSelection(storageKey, id);
+    else {
+      const reference = session.shelfReference(id);
+      if (reference) storeShelfSelection(storageKey, reference);
+    }
+  };
+  useEffect(() => {
+    if (session && selection?.id != null && syncStatus === 'ready') {
+      const reference = session.shelfReference(selection.id);
+      if (reference) storeShelfSelection(storageKey, reference);
+    }
+  }, [session, selection, syncStatus, storageKey]);
+
+  const scanShelf = useLiveQuery(async () => {
+    if (tab !== 'scan') return null;
+    const selected = selectedShelfId === null ? undefined : await db.shelves.get(selectedShelfId);
+    if (selected && canEdit(selected.libraryId)) return selected;
+    const fallback = session
+      ? await db.shelves.filter((shelf) => canEdit(shelf.libraryId)).first()
+      : await db.shelves.toCollection().first();
+    return fallback ?? null;
+  }, [tab, db, session, canEdit, selectedShelfId, syncStatus]);
 
   return (
     <>
@@ -42,7 +91,7 @@ function LibraryContent({ tab, setActiveTab, syncStatus }: { tab: Tab; setActive
       )}
       {tab === 'structure' && (
         <LibraryManager
-          activeShelfId={activeShelf?.id ?? null}
+          activeShelfId={selectedShelfId}
           setActiveShelfId={setActiveShelfId}
           onSelectShelfForScanning={(shelfId) => {
             setActiveShelfId(shelfId);
@@ -50,7 +99,7 @@ function LibraryContent({ tab, setActiveTab, syncStatus }: { tab: Tab; setActive
           }}
         />
       )}
-      {tab === 'books' && <BookListTab key={cloud ? 'cloud' : 'local'} />}
+      {tab === 'books' && <BookListTab key={session ? 'cloud' : 'local'} />}
     </>
   );
 }
@@ -62,14 +111,18 @@ function AppContent({ user, signOutGuard }: { user: User | null; signOutGuard: {
   const { t } = useLanguage();
 
   useEffect(() => {
-    void db.transaction('rw', [db.libraries, db.rooms, db.shelves], async () => {
+    async function initializeLocalLibrary() {
       if (await db.libraries.count()) return;
+      await db.transaction('rw', [db.libraries, db.rooms, db.shelves], async () => {
+        if (await db.libraries.count()) return;
 
-      const createdAt = new Date();
-      const libraryId = await db.libraries.add({ name: 'Hlavní knihovna', createdAt });
-      const roomId = await db.rooms.add({ libraryId, name: 'Hlavní místnost', createdAt });
-      await db.shelves.add({ libraryId, roomId, name: 'Police A1', createdAt });
-    }).catch((error: unknown) => {
+        const createdAt = new Date();
+        const libraryId = await db.libraries.add({ name: 'Hlavní knihovna', createdAt });
+        const roomId = await db.rooms.add({ libraryId, name: 'Hlavní místnost', createdAt });
+        await db.shelves.add({ libraryId, roomId, name: 'Police A1', createdAt });
+      });
+    }
+    void initializeLocalLibrary().catch((error: unknown) => {
       console.error('Failed to initialize the library:', error);
     });
   }, []);
@@ -103,7 +156,9 @@ function AppContent({ user, signOutGuard }: { user: User | null; signOutGuard: {
       )}
       <main tabIndex={-1} className="grow">
         <DatabaseContext.Provider value={session}>
-          <LibraryContent key={session?.id ?? 'local'} tab={activeTab} setActiveTab={setActiveTab} syncStatus={syncStatus} />
+          <Suspense fallback={<p role="status" className="p-4 text-sm text-slate-600">{t('cloudLoading')}</p>}>
+            <LibraryContent key={session?.id ?? 'local'} tab={activeTab} setActiveTab={setActiveTab} syncStatus={syncStatus} session={session} />
+          </Suspense>
         </DatabaseContext.Provider>
       </main>
 
@@ -212,7 +267,9 @@ function AppEntry() {
 export function App() {
   return (
     <LanguageProvider>
-      <AppEntry />
+      <Suspense fallback={null}>
+        <AppEntry />
+      </Suspense>
     </LanguageProvider>
   );
 }
