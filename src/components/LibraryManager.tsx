@@ -16,7 +16,7 @@ import { useBookView } from './useBookView';
 import { useMobileLandscapeTable } from './useMobileLandscapeTable';
 import { DEFAULT_LIBRARY_COLOR, LIBRARY_COLORS } from './libraryColors';
 import { BookQuantityControl } from './BookQuantityControl';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { deleteBook, moveRoomToLibrary, moveShelfToRoom, type Book, type Library, type Room, type Shelf } from '../db/db';
 import { Plus, Share2, Trash2, Edit3, Check, X, FolderInput, Library as LibraryIcon, Folder, BookmarkCheck, ChevronRight, Eye, BookOpen, Image as ImageIcon, Smartphone } from 'lucide-react';
@@ -65,6 +65,12 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
 
   const [showAddLibrary, setShowAddLibrary] = useState(false);
   const [savingLibrary, setSavingLibrary] = useState(false);
+  const [libraryToDelete, setLibraryToDelete] = useState<Library | null>(null);
+  const [libraryDeleteNotice, setLibraryDeleteNotice] = useState(false);
+  const libraryDeleteDialog = useRef<HTMLDialogElement>(null);
+  const libraryDeleteInProgress = useRef(false);
+  const libraryDeleteTitleId = useId();
+  const libraryDeleteWarningId = useId();
   const [sharingLibraryId, setSharingLibraryId] = useState<number | null>(null);
   const [showAddRoom, setShowAddRoom] = useState(false);
   const [showAddShelf, setShowAddShelf] = useState(false);
@@ -86,6 +92,18 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   const showBookDeleted = () => setBookSuccess('bookDeleteSuccess');
   const [movingLocation, setMovingLocation] = useState<MoveLocation | null>(null);
   const [locationSort, setLocationSort] = useState<Partial<Record<LocationGroup, LocationSort>>>({});
+  useEffect(() => {
+    const dialog = libraryDeleteDialog.current;
+    if (!dialog) return;
+    if (libraryToDelete && !dialog.open) {
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', '');
+    } else if (!libraryToDelete && dialog.open) {
+      if (typeof dialog.close === 'function') dialog.close();
+      else dialog.removeAttribute('open');
+    }
+  }, [libraryToDelete]);
+
   const locationCollator = useMemo(() => new Intl.Collator(language === 'emoji' ? 'cs' : language, { numeric: true }), [language]);
   const bookCountRules = useMemo(() => new Intl.PluralRules(language === 'emoji' ? 'cs' : language), [language]);
   const formatBookCount = (count: number) => {
@@ -322,14 +340,17 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
   };
 
   // Delete handlers
-  const handleDeleteLibrary = async (library: Library) => {
+  const handleDeleteLibrary = async () => {
+    const library = libraryToDelete;
+    if (!library || library.id === undefined || savingLibrary || libraryDeleteInProgress.current) return;
     const id = library.id;
-    if (id === undefined || savingLibrary
-      || !confirm(t('libraryDeleteNamedConfirm', { name: library.name }))) return;
+    libraryDeleteInProgress.current = true;
     setSavingLibrary(true);
+    setLibraryDeleteNotice(false);
     try {
       if (libraryManagement) {
-        await libraryManagement.remove(id);
+        const result = await libraryManagement.remove(id);
+        if (result === 'cleanupPending') setLibraryDeleteNotice(true);
       } else {
         await db.transaction('rw', [db.libraries, db.rooms, db.shelves, db.books], async () => {
           await db.libraries.delete(id);
@@ -339,9 +360,12 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
         });
       }
       if (sharingLibraryId === id) setSharingLibraryId(null);
+      setLibraryToDelete(null);
     } catch {
+      setLibraryToDelete(null);
       alert(t('dbSaveError'));
     } finally {
+      libraryDeleteInProgress.current = false;
       setSavingLibrary(false);
     }
   };
@@ -429,6 +453,12 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
           {t('libraryManagerBannerDesc')}
         </p>
       </div>
+
+      {libraryDeleteNotice && (
+        <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          {t('cloudCleanupPending')}
+        </p>
+      )}
 
       <div className="library-location-grid grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* COLUMN 1: Virtuální knihovny */}
@@ -639,10 +669,13 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
                         disabled={savingLibrary}
                         onClick={(e) => {
                           e.stopPropagation();
-                          void handleDeleteLibrary(lib);
+                          setLibraryDeleteNotice(false);
+                          setLibraryToDelete(lib);
                         }}
                         className="text-slate-400 hover:text-red-600 p-1 rounded cursor-pointer"
                         title={t('deleteLibraryTooltip')}
+                        aria-label={`${t('deleteLibraryTooltip')} · ${lib.name}`}
+                        aria-haspopup="dialog"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>}
@@ -1186,6 +1219,47 @@ export const LibraryManager: React.FC<LibraryManagerProps> = ({
           </div>
         )}
       </div>
+
+      <dialog
+        ref={libraryDeleteDialog}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={libraryDeleteTitleId}
+        aria-describedby={libraryDeleteWarningId}
+        onCancel={(event) => {
+          if (libraryDeleteInProgress.current) event.preventDefault();
+        }}
+        onClose={() => {
+          if (!libraryDeleteInProgress.current) setLibraryToDelete(null);
+        }}
+        className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl backdrop:bg-overlay/70 sm:p-6"
+      >
+        <h2 id={libraryDeleteTitleId} className="text-lg font-bold">
+          {libraryToDelete && t('libraryDeleteNamedConfirm', { name: libraryToDelete.name })}
+        </h2>
+        <p id={libraryDeleteWarningId} className="mt-3 text-sm font-semibold text-red-700">
+          {t('libraryDeleteWarning')}
+        </p>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            autoFocus
+            disabled={savingLibrary}
+            onClick={() => setLibraryToDelete(null)}
+            className="min-h-11 cursor-pointer rounded-lg border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+          >
+            {t('cancelBtn')}
+          </button>
+          <button
+            type="button"
+            disabled={savingLibrary || libraryDeleteInProgress.current}
+            onClick={() => void handleDeleteLibrary()}
+            className="min-h-11 cursor-pointer rounded-lg bg-red-600 px-4 py-2 font-semibold text-on-accent hover:bg-red-700 disabled:cursor-wait disabled:opacity-60"
+          >
+            {t('libraryDeleteProceed')}
+          </button>
+        </div>
+      </dialog>
 
       {movingLocation && (
         <MoveLocationDialog

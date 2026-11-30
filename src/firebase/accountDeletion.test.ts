@@ -84,7 +84,7 @@ it.runIf(Boolean(firestoreHost && authHost))('reauthenticates, blocks new writes
   const interrupted = new Error('Simulated interruption during account cleanup');
   const spy = vi.spyOn(prototype, 'commit').mockRejectedValueOnce(interrupted);
   try {
-    await expect(deleteAccountWithPassword(password)).rejects.toBe(interrupted);
+    await expect(deleteAccountWithPassword(password)).rejects.toMatchObject({ cause: interrupted });
   } finally {
     spy.mockRestore();
   }

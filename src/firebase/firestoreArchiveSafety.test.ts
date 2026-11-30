@@ -8,7 +8,8 @@ import {
 } from 'firebase/firestore';
 import { app } from './auth';
 import {
-  changeMembership, deleteCloudLibrary, getCloudLibrary, importArchive, loadArchive, loadArchiveVersion, RevisionConflict, saveArchive,
+  changeMembership, deleteCloudLibrary, getCloudLibrary, importArchive, LibraryCleanupPending, loadArchive, loadArchiveVersion,
+  RevisionConflict, saveArchive, watchOwnedLibraries,
 } from './cloudLibrary';
 import { splitArchive, type LibraryArchive } from './libraryArchive';
 import { createCloudWorkspace, type SyncStatus } from './cloudWorkspace';
@@ -266,7 +267,7 @@ describe.runIf(Boolean(endpoint))('Archive safety in the local Firestore emulato
     await expect(deleteDoc(root)).rejects.toMatchObject(forbidden);
   }, 30_000);
 
-  it('blocks shared access immediately but leaves data after interrupted library cleanup', async () => {
+  it('blocks shared access immediately and resumes interrupted cleanup when the owner reconnects', async () => {
     const id = await importArchive(ownerUid, crypto.randomUUID(), archive('Přerušené mazání'));
     const readerUid = 'archive-interrupted-delete-reader';
     const readerApp = initializeApp({ projectId: 'demo-iknihovna' }, readerUid);
@@ -280,7 +281,9 @@ describe.runIf(Boolean(endpoint))('Archive safety in the local Firestore emulato
     const interruption = new Error('Simulated interruption immediately after marking the library deleted');
     const spy = vi.spyOn(prototype, 'commit').mockRejectedValueOnce(interruption);
     try {
-      await expect(deleteCloudLibrary(library)).rejects.toBe(interruption);
+      await expect(deleteCloudLibrary(library)).rejects.toMatchObject({
+        constructor: LibraryCleanupPending, cause: interruption,
+      });
     } finally {
       spy.mockRestore();
     }
@@ -290,9 +293,18 @@ describe.runIf(Boolean(endpoint))('Archive safety in the local Firestore emulato
     await expect(getDocFromServer(doc(reader, root.path))).rejects.toMatchObject(forbidden);
     expect((await getDocFromServer(doc(root, 'members', email))).exists()).toBe(true);
     expect((await getDocFromServer(doc(root, 'revisions', library.revision!, 'chunks', '0'))).exists()).toBe(true);
-    await deleteCloudLibrary(library);
-    expect((await getDocsFromServer(collection(root, 'members'))).empty).toBe(true);
-    expect((await getDocsFromServer(collection(root, 'revisions'))).empty).toBe(true);
-    expect((await getDocFromServer(doc(reader, 'libraryMailboxes', email, 'memberships', id))).exists()).toBe(false);
+    const failedResume = vi.spyOn(prototype, 'commit').mockRejectedValueOnce(interruption);
+    const stop = watchOwnedLibraries(ownerUid, () => {}, () => {});
+    try {
+      await vi.waitFor(async () => {
+        expect((await getDocsFromServer(collection(root, 'members'))).empty).toBe(true);
+        expect((await getDocsFromServer(collection(root, 'revisions'))).empty).toBe(true);
+        expect((await getDocFromServer(doc(reader, 'libraryMailboxes', email, 'memberships', id))).exists()).toBe(false);
+      }, { timeout: 8000 });
+      expect(failedResume).toHaveBeenCalled();
+    } finally {
+      stop();
+      failedResume.mockRestore();
+    }
   }, 30_000);
 });

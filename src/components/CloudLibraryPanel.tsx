@@ -4,7 +4,7 @@ import { db } from '../db/db';
 import { useLanguage, type TranslationKey } from '../i18n';
 import { refreshVerification, sendVerification } from '../firebase/auth';
 import {
-  finishDeletedLibraries, getCloudLibrary, importArchive, normalizeEmail, watchOwnedLibraries, watchShares, type CloudLibrary,
+  getCloudLibrary, importArchive, normalizeEmail, watchOwnedLibraries, watchShares, type CloudLibrary,
 } from '../firebase/cloudLibrary';
 import { createCloudWorkspace, type SyncStatus, type CloudSession, type WorkspaceLibrary } from '../firebase/cloudWorkspace';
 import { getImportDeviceId, readLibraryArchive } from '../firebase/libraryArchive';
@@ -210,13 +210,6 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
         </div>
       )}
       <button className={button} type="button" disabled={pending || !owned} onClick={transfer}>{t('cloudImport')}</button>
-      <button className={control} type="button" disabled={pending || !owned} onClick={() => {
-        if (!maySwitch() || !confirm(t('cloudCleanupConfirm'))) return;
-        void perform(async () => {
-          await finishDeletedLibraries(user.uid);
-          setMessage('cloudCleanupDone');
-        });
-      }}>{t('cloudFinishDeletion')}</button>
       {!verified && (
         <div className="grid gap-1 border-t border-slate-200 pt-2">
           <p className="text-sm">{t('cloudVerifyPrompt')}</p>

@@ -3,7 +3,7 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { LibraryDatabase } from '../db/db';
 import {
   changeMembership, createCloudLibrary, deleteCloudLibrary, getCloudLibrary,
-  loadArchiveVersion, normalizeEmail, RevisionConflict, saveArchives, watchLibrary, watchMembers,
+  LibraryCleanupPending, loadArchiveVersion, normalizeEmail, RevisionConflict, saveArchives, watchLibrary, watchMembers,
   type CloudLibrary, type LibraryRole,
 } from './cloudLibrary';
 import type { DatabaseScope, LibraryManagement } from '../db/DatabaseContext';
@@ -305,7 +305,12 @@ export function createCloudWorkspace(
     remove: async (id) => {
       const state = ownedState(id);
       if (dirty || working || blocked) throw new Error('Library changes are still pending');
-      await deleteCloudLibrary(state.latest);
+      try {
+        await deleteCloudLibrary(state.latest);
+      } catch (error) {
+        if (error instanceof LibraryCleanupPending) return 'cleanupPending';
+        throw error;
+      }
     },
     watch: (id, onChange, onError) => {
       try {

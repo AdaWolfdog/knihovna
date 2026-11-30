@@ -17,6 +17,7 @@ export interface CloudLibrary {
 }
 export interface Membership { email: string; role: ShareRole }
 export class RevisionConflict extends Error {}
+export class LibraryCleanupPending extends Error {}
 
 const firestore = getFirestore(app);
 const libraries = collection(firestore, 'cloudLibraries');
@@ -26,15 +27,57 @@ const members = (id: string) => collection(libraryDoc(id), 'members');
 const revisions = (id: string) => collection(libraryDoc(id), 'revisions');
 const chunks = (revision: DocumentReference) => collection(revision, 'chunks');
 const groupSize = 10;
+const activeCleanups = new Map<string, Promise<void>>();
 
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 export function watchOwnedLibraries(uid: string, onChange: (value: CloudLibrary[]) => void, onError: () => void) {
-  return onSnapshot(query(libraries, where('ownerUid', '==', uid)), { includeMetadataChanges: true }, (snapshot) => {
-    if (snapshot.metadata.fromCache) return;
-    onChange(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }) as CloudLibrary)
-      .filter((item) => !item.deleted && item.revision !== null));
+  const completed = new Set<string>();
+  let deletedIds: string[] = [];
+  let active = true;
+  let cleaning = false;
+  let retryDelay = 2000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  async function resumeCleanup() {
+    if (!active || cleaning || timer !== undefined) return;
+    cleaning = true;
+    let failed = false;
+    try {
+      for (const id of deletedIds) {
+        if (!active) break;
+        if (completed.has(id)) continue;
+        try {
+          await cleanDeletedLibrary(id);
+          completed.add(id);
+        } catch {
+          failed = true;
+        }
+      }
+    } finally {
+      cleaning = false;
+      if (active && deletedIds.some((id) => !completed.has(id))) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          void resumeCleanup();
+        }, failed ? retryDelay : 0);
+        retryDelay = failed ? Math.min(retryDelay * 2, 60_000) : 2000;
+      }
+    }
+  }
+
+  const stop = onSnapshot(query(libraries, where('ownerUid', '==', uid)), { includeMetadataChanges: true }, (snapshot) => {
+    if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+    const owned = snapshot.docs.map((item) => ({ ...item.data(), id: item.id }) as CloudLibrary);
+    onChange(owned.filter((item) => !item.deleted && item.revision !== null));
+    deletedIds = owned.filter((item) => item.deleted).map((item) => item.id);
+    void resumeCleanup();
   }, onError);
+  return () => {
+    active = false;
+    clearTimeout(timer);
+    stop();
+  };
 }
 
 export function watchShares(email: string, onChange: (value: { id: string; role: ShareRole }[]) => void, onError: () => void) {
@@ -232,21 +275,24 @@ export async function deleteCloudLibrary(library: CloudLibrary) {
       transaction.update(root, { deleted: true, revision: null, previousRevision: null, name: '' });
     }
   });
-  await cleanDeletedLibrary(library.id);
-}
-
-async function cleanDeletedLibrary(id: string) {
-  const invitations = await getDocsFromServer(members(id));
-  for (const invitation of invitations.docs) await changeMembership(id, invitation.id, null);
-  const allRevisions = await getDocsFromServer(revisions(id));
-  for (const revision of allRevisions.docs) await removeRevision(revision.ref, true);
-}
-
-export async function finishDeletedLibraries(uid: string) {
-  const owned = await getDocsFromServer(query(libraries, where('ownerUid', '==', uid)));
-  for (const library of owned.docs) {
-    if (library.data().deleted === true) await cleanDeletedLibrary(library.id);
+  try {
+    await cleanDeletedLibrary(library.id);
+  } catch (cause) {
+    throw new LibraryCleanupPending('Library deletion started, but cleanup is still pending', { cause });
   }
+}
+
+function cleanDeletedLibrary(id: string) {
+  const running = activeCleanups.get(id);
+  if (running) return running;
+  const cleanup = (async () => {
+    const invitations = await getDocsFromServer(members(id));
+    for (const invitation of invitations.docs) await changeMembership(id, invitation.id, null);
+    const allRevisions = await getDocsFromServer(revisions(id));
+    for (const revision of allRevisions.docs) await removeRevision(revision.ref, true);
+  })().finally(() => activeCleanups.delete(id));
+  activeCleanups.set(id, cleanup);
+  return cleanup;
 }
 
 export async function deleteOwnedAndSharedLibraries(uid: string, email: string) {

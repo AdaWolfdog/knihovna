@@ -5,7 +5,7 @@ import type { Membership, ShareRole } from '../firebase/cloudLibrary';
 export interface LibraryManagement {
   owns: (id?: number) => boolean;
   create: (name: string, color: string) => Promise<string>;
-  remove: (id: number) => Promise<void>;
+  remove: (id: number) => Promise<void | 'cleanupPending'>;
   watch: (id: number, onChange: (members: Membership[]) => void, onError: () => void) => () => void;
   share: (id: number, emails: string[], role: ShareRole | null) => Promise<void>;
 }
