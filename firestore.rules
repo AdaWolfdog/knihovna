@@ -1,8 +1,30 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() {
-      return request.auth != null;
+    function verifiedEmail() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function emailMatches(email) {
+      return verifiedEmail() && request.auth.token.email.lower() == email;
+    }
+
+    function recentlyAuthenticated() {
+      return request.auth.token.auth_time is int
+        && request.auth.token.auth_time * 1000 >= request.time.toMillis() - 300000;
+    }
+
+    function accountClosure(uid) {
+      return /databases/$(database)/documents/accountClosures/$(uid);
+    }
+
+    function accountOpen(uid) {
+      return !exists(accountClosure(uid));
+    }
+
+    function mailboxClosure(email) {
+      return /databases/$(database)/documents/mailboxClosures/$(email);
     }
 
     function libraryPath(id) {
@@ -10,12 +32,7 @@ service cloud.firestore {
     }
 
     function owns(data) {
-      return signedIn() && data.ownerUid == request.auth.uid;
-    }
-
-    function verifiedEmail() {
-      return signedIn() && request.auth.token.email_verified == true
-        && request.auth.token.email is string;
+      return verifiedEmail() && data.ownerUid == request.auth.uid;
     }
 
     function memberPath(id, email) {
@@ -27,7 +44,7 @@ service cloud.firestore {
     }
 
     function hasRole(id, roles) {
-      return verifiedEmail()
+      return verifiedEmail() && accountOpen(request.auth.uid)
         && get(memberPath(id, request.auth.token.email.lower())).data.role in roles;
     }
 
@@ -36,45 +53,78 @@ service cloud.firestore {
     }
 
     function mayEdit(id, data) {
-      return !data.deleted && (owns(data) || (data.revision != null && hasRole(id, ['editor'])));
+      return !data.deleted && verifiedEmail() && accountOpen(data.ownerUid)
+        && (owns(data) || (data.revision != null && hasRole(id, ['editor'])));
     }
 
     function validRoot(data) {
-      return data.keys().hasOnly(['ownerUid', 'name', 'revision', 'deleted'])
+      return data.keys().hasOnly(['ownerUid', 'name', 'revision', 'previousRevision', 'deleted'])
         && data.ownerUid is string && data.name is string && data.name.size() <= 2000
-        && data.deleted is bool && (data.revision == null || data.revision is string);
+        && data.deleted is bool && (data.revision == null || data.revision is string)
+        && (data.get('previousRevision', null) == null || data.previousRevision is string);
+    }
+
+    function revisionPath(id, revision) {
+      return /databases/$(database)/documents/cloudLibraries/$(id)/revisions/$(revision);
     }
 
     function newRevision(id, revision) {
-      let path = /databases/$(database)/documents/cloudLibraries/$(id)/revisions/$(revision);
-      return get(path).data.sealed == false && getAfter(path).data.sealed == true
-        && getAfter(path).data.authorUid == request.auth.uid;
+      let path = revisionPath(id, revision);
+      let before = get(path).data;
+      let after = getAfter(path).data;
+      return before.sealed == false && after.sealed == true
+        && before.discarded == false && before.received == before.count
+        && after.authorUid == request.auth.uid;
     }
 
     function validRole(data) {
       return data.keys().hasOnly(['role']) && data.role in ['editor', 'reader'];
     }
 
+    function mayShare(id, email) {
+      let parent = get(libraryPath(id)).data;
+      return owns(parent) && accountOpen(parent.ownerUid) && !exists(mailboxClosure(email))
+        && !parent.deleted && parent.revision != null;
+    }
+
+    function mayRemoveShare(id, email) {
+      return owns(get(libraryPath(id)).data)
+        || (emailMatches(email) && get(mailboxClosure(email)).data.uid == request.auth.uid);
+    }
+
+    match /accountClosures/{uid} {
+      allow get: if verifiedEmail() && request.auth.uid == uid;
+      allow create: if verifiedEmail() && request.auth.uid == uid && recentlyAuthenticated()
+        && request.resource.data.keys().hasOnly(['closed']) && request.resource.data.closed == true;
+    }
+
+    match /mailboxClosures/{email} {
+      allow get: if emailMatches(email);
+      allow create: if emailMatches(email) && recentlyAuthenticated() && existsAfter(accountClosure(request.auth.uid))
+        && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid == request.auth.uid;
+      allow delete: if emailMatches(email) && resource.data.uid == request.auth.uid;
+    }
+
     match /cloudLibraries/{id} {
-      allow get: if signedIn() && (!exists(libraryPath(id)) || mayRead(id, resource.data));
+      allow get: if verifiedEmail() && (!exists(libraryPath(id)) || mayRead(id, resource.data));
       allow list: if owns(resource.data);
-      allow create: if owns(request.resource.data) && validRoot(request.resource.data)
-        && !request.resource.data.deleted && request.resource.data.revision == null;
+      allow create: if owns(request.resource.data) && accountOpen(request.auth.uid)
+        && validRoot(request.resource.data) && !request.resource.data.deleted
+        && request.resource.data.revision == null && request.resource.data.get('previousRevision', null) == null;
       allow update: if validRoot(request.resource.data) && !resource.data.deleted
         && request.resource.data.ownerUid == resource.data.ownerUid
         && ((owns(resource.data) && request.resource.data.deleted
-              && request.resource.data.revision == null)
+              && request.resource.data.revision == null && request.resource.data.get('previousRevision', null) == null)
           || (mayEdit(id, resource.data) && !request.resource.data.deleted
               && request.resource.data.revision is string
+              && request.resource.data.get('previousRevision', null) == resource.data.revision
               && newRevision(id, request.resource.data.revision)));
 
       match /members/{email} {
         allow read: if owns(get(libraryPath(id)).data);
-        allow create, update: if owns(get(libraryPath(id)).data)
-          && !get(libraryPath(id)).data.deleted && get(libraryPath(id)).data.revision != null
-          && validRole(request.resource.data)
+        allow create, update: if mayShare(id, email) && validRole(request.resource.data)
           && getAfter(invitePath(id, email)).data.role == request.resource.data.role;
-        allow delete: if owns(get(libraryPath(id)).data) && !existsAfter(invitePath(id, email));
+        allow delete: if mayRemoveShare(id, email) && !existsAfter(invitePath(id, email));
       }
 
       match /revisions/{revision} {
@@ -82,43 +132,74 @@ service cloud.firestore {
           return get(libraryPath(id)).data;
         }
 
-        function revisionPath() {
-          return /databases/$(database)/documents/cloudLibraries/$(id)/revisions/$(revision);
+        function retainedRevision() {
+          return parent().revision == revision || parent().get('previousRevision', null) == revision;
         }
 
-        function activeRevision() {
-          return parent().revision == revision;
+        function writableDraft(data) {
+          return data.authorUid == request.auth.uid && data.sealed == false
+            && data.get('discarded', false) == false;
         }
 
         function mayReadRevision() {
-          return owns(parent()) || (mayRead(id, parent()) && activeRevision())
-            || (mayEdit(id, parent()) && get(revisionPath()).data.authorUid == request.auth.uid);
+          return owns(parent()) || (mayRead(id, parent()) && retainedRevision())
+            || (mayEdit(id, parent()) && get(revisionPath(id, revision)).data.authorUid == request.auth.uid);
         }
 
         function mayClean() {
-          return !activeRevision() &&
+          let data = get(revisionPath(id, revision)).data;
+          return !retainedRevision() &&
             ((parent().deleted && owns(parent())) || (mayEdit(id, parent()) &&
-              (get(revisionPath()).data.sealed == true || get(revisionPath()).data.authorUid == request.auth.uid)));
+              (data.sealed == true || (data.authorUid == request.auth.uid && data.get('discarded', false) == true))));
         }
 
-        allow get, list: if mayReadRevision();
+        function chunkPath(chunk) {
+          return /databases/$(database)/documents/cloudLibraries/$(id)/revisions/$(revision)/chunks/$(chunk);
+        }
+
+        function validChunkId(chunk, index) {
+          return chunk is string && chunk.matches('^(0|[1-9][0-9]{0,5})$') && int(chunk) == index;
+        }
+
+        function advancesDraft(before, after) {
+          return before.get('received', -1) >= 0 && before.received < before.count
+            && after.diff(before).affectedKeys().hasOnly(['received', 'lastChunk'])
+            && after.received == before.received + 1 && validChunkId(after.lastChunk, before.received)
+            && !exists(chunkPath(after.lastChunk))
+            && getAfter(chunkPath(after.lastChunk)).data.index == before.received;
+        }
+
+        allow get: if mayReadRevision() || mayClean();
+        allow list: if mayReadRevision();
         allow create: if mayEdit(id, parent())
-          && request.resource.data.keys().hasOnly(['authorUid', 'count', 'sealed'])
+          && request.resource.data.keys().hasOnly(['authorUid', 'count', 'sealed', 'received', 'lastChunk', 'discarded'])
           && request.resource.data.authorUid == request.auth.uid
-          && request.resource.data.count is int && request.resource.data.count > 0
-          && request.resource.data.sealed == false;
-        allow update: if mayEdit(id, parent()) && resource.data.authorUid == request.auth.uid
-          && resource.data.sealed == false && request.resource.data.sealed == true
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sealed'])
-          && getAfter(libraryPath(id)).data.revision == revision;
+          && request.resource.data.count is int && request.resource.data.count > 0 && request.resource.data.count <= 1000000
+          && request.resource.data.received == 0 && request.resource.data.lastChunk == null
+          && request.resource.data.discarded == false && request.resource.data.sealed == false;
+        allow update: if mayEdit(id, parent()) && writableDraft(resource.data)
+          && (advancesDraft(resource.data, request.resource.data)
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['discarded'])
+                && request.resource.data.discarded == true)
+            || (resource.data.received == resource.data.count
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sealed'])
+                && request.resource.data.sealed == true && getAfter(libraryPath(id)).data.revision == revision));
         allow delete: if mayClean();
 
         match /chunks/{chunk} {
+          function registeredChunk() {
+            let path = revisionPath(id, revision);
+            let before = get(path).data;
+            let after = getAfter(path).data;
+            return writableDraft(before) && before.received < before.count
+              && validChunkId(chunk, before.received) && after.received == before.received + 1
+              && after.lastChunk == chunk && after.discarded == false && after.sealed == false;
+          }
+
           allow read: if mayReadRevision() || mayClean();
-          allow create: if mayEdit(id, parent())
-            && get(revisionPath()).data.authorUid == request.auth.uid
-            && get(revisionPath()).data.sealed == false
-            && request.resource.data.keys().hasOnly(['text'])
+          allow create: if mayEdit(id, parent()) && registeredChunk()
+            && request.resource.data.keys().hasOnly(['text', 'index'])
+            && request.resource.data.index is int && int(chunk) == request.resource.data.index
             && request.resource.data.text is string && request.resource.data.text.size() <= 600000;
           allow delete: if mayClean();
         }
@@ -126,12 +207,10 @@ service cloud.firestore {
     }
 
     match /libraryMailboxes/{email}/memberships/{id} {
-      allow read: if verifiedEmail() && request.auth.token.email.lower() == email;
-      allow create, update: if owns(get(libraryPath(id)).data)
-        && !get(libraryPath(id)).data.deleted && get(libraryPath(id)).data.revision != null
-        && validRole(request.resource.data)
+      allow read: if emailMatches(email);
+      allow create, update: if mayShare(id, email) && validRole(request.resource.data)
         && getAfter(memberPath(id, email)).data.role == request.resource.data.role;
-      allow delete: if owns(get(libraryPath(id)).data) && !existsAfter(memberPath(id, email));
+      allow delete: if mayRemoveShare(id, email) && !existsAfter(memberPath(id, email));
     }
   }
 }

@@ -51,7 +51,10 @@ async function authenticate(remember: boolean, operation: () => Promise<unknown>
 }
 
 export function registerAccount(email: string, password: string, remember: boolean) {
-  return authenticate(remember, () => createUserWithEmailAndPassword(auth, email.trim(), password));
+  return authenticate(remember, async () => {
+    const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    await sendEmailVerification(credential.user);
+  });
 }
 
 export function logIn(email: string, password: string, remember: boolean) {

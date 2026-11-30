@@ -1,6 +1,6 @@
 import {
   collection, doc, getDocFromServer, getDocsFromServer, getFirestore, onSnapshot,
-  query, runTransaction, where, writeBatch, type DocumentReference,
+  query, runTransaction, updateDoc, where, writeBatch, type DocumentReference,
 } from 'firebase/firestore';
 import { app } from './auth';
 import { decodeArchive, splitArchive, type LibraryArchive } from './libraryArchive';
@@ -12,6 +12,7 @@ export interface CloudLibrary {
   ownerUid: string;
   name: string;
   revision: string | null;
+  previousRevision?: string | null;
   deleted: boolean;
 }
 export interface Membership { email: string; role: ShareRole }
@@ -57,17 +58,32 @@ export async function getCloudLibrary(id: string) {
   return { ...snapshot.data(), id } as CloudLibrary;
 }
 
-export async function loadArchive(library: CloudLibrary) {
-  if (!library.revision || library.deleted) throw new Error('Missing cloud revision');
-  const revision = doc(revisions(library.id), library.revision);
+async function readArchiveRevision(libraryId: string, revisionId: string) {
+  const revision = doc(revisions(libraryId), revisionId);
   const [metadata, snapshot] = await Promise.all([getDocFromServer(revision), getDocsFromServer(chunks(revision))]);
   const count: unknown = metadata.data()?.count;
-  if (!Number.isSafeInteger(count) || count !== snapshot.size) throw new Error('Incomplete cloud revision');
+  if (metadata.data()?.sealed !== true || !Number.isSafeInteger(count) || count !== snapshot.size) {
+    throw new Error('Incomplete cloud revision');
+  }
   const ordered = snapshot.docs.sort((a, b) => Number(a.id) - Number(b.id));
   if (ordered.some((item, index) => item.id !== String(index) || typeof item.data().text !== 'string')) {
     throw new Error('Invalid cloud revision');
   }
   return decodeArchive(ordered.map((item) => item.data().text).join(''));
+}
+
+export async function loadArchiveVersion(library: CloudLibrary) {
+  if (!library.revision || library.deleted) throw new Error('Missing cloud revision');
+  try {
+    return { archive: await readArchiveRevision(library.id, library.revision), recovered: false };
+  } catch (error) {
+    if (!library.previousRevision) throw error;
+    return { archive: await readArchiveRevision(library.id, library.previousRevision), recovered: true };
+  }
+}
+
+export async function loadArchive(library: CloudLibrary) {
+  return (await loadArchiveVersion(library)).archive;
 }
 
 async function deleteDocuments(refs: DocumentReference[]) {
@@ -78,7 +94,14 @@ async function deleteDocuments(refs: DocumentReference[]) {
   }
 }
 
-async function removeRevision(revision: DocumentReference) {
+async function removeRevision(revision: DocumentReference, deletingLibrary = false) {
+  if (!deletingLibrary) {
+    const metadata = await getDocFromServer(revision);
+    if (!metadata.exists()) return;
+    if (!metadata.data().sealed && !metadata.data().discarded) {
+      await updateDoc(revision, { discarded: true });
+    }
+  }
   const snapshot = await getDocsFromServer(chunks(revision));
   await deleteDocuments([...snapshot.docs.map((item) => item.ref), revision]);
 }
@@ -97,36 +120,48 @@ export async function saveArchives(uid: string, writes: ArchiveWrite[]) {
     return { parent, revision: doc(revisions(id)), previous, archive, parts: splitArchive(serialized) };
   });
 
+  let obsolete: (string | null)[];
   try {
     for (const { revision, parts } of pending) {
       const begin = writeBatch(firestore);
-      begin.set(revision, { authorUid: uid, count: parts.length, sealed: false });
+      begin.set(revision, { authorUid: uid, count: parts.length, sealed: false, received: 0, lastChunk: null, discarded: false });
       await begin.commit();
-      for (let start = 0; start < parts.length; start += groupSize) {
+      for (const [index, text] of parts.entries()) {
         const batch = writeBatch(firestore);
-        parts.slice(start, start + groupSize).forEach((text, offset) => {
-          batch.set(doc(chunks(revision), String(start + offset)), { text });
-        });
+        const chunk = String(index);
+        batch.set(doc(chunks(revision), chunk), { text, index });
+        batch.update(revision, { received: index + 1, lastChunk: chunk });
         await batch.commit();
       }
     }
-    await runTransaction(firestore, async (transaction) => {
+    obsolete = await runTransaction(firestore, async (transaction) => {
       const current = await Promise.all(pending.map(({ parent }) => transaction.get(parent)));
       pending.forEach(({ parent, revision, previous, archive }, index) => {
         const data = current[index].data();
         if (!data || data.deleted || data.revision !== previous) throw new RevisionConflict();
         transaction.update(revision, { sealed: true });
-        transaction.update(parent, { name: archive.library.name, revision: revision.id });
+        transaction.update(parent, { name: archive.library.name, revision: revision.id, previousRevision: previous });
       });
+      return current.map((item) => (item.data()?.previousRevision as string | undefined) ?? null);
     });
   } catch (error) {
+    const current = await Promise.allSettled(pending.map(({ parent }) => getDocFromServer(parent)));
+    if (current.every((head, index) =>
+      head.status === 'fulfilled' && head.value.data()?.revision === pending[index].revision.id)) {
+      // The publication succeeded even though the client did not receive its acknowledgment.
+      return pending.map(({ revision }) => revision.id);
+    }
     // A revision that became active cannot be deleted, even if its acknowledgment was lost.
     for (const { revision } of pending) void removeRevision(revision).catch(() => undefined);
+    if (current.some((head, index) => head.status === 'fulfilled' && head.value.exists()
+      && head.value.data().revision !== pending[index].previous)) {
+      throw new RevisionConflict();
+    }
     throw error;
   }
-  for (const { parent, previous } of pending) {
-    if (previous) void removeRevision(doc(revisions(parent.id), previous)).catch(() => undefined);
-  }
+  obsolete.forEach((id, index) => {
+    if (id) void removeRevision(doc(revisions(pending[index].parent.id), id)).catch(() => undefined);
+  });
   return pending.map(({ revision }) => revision.id);
 }
 
@@ -188,12 +223,38 @@ export async function changeMembership(id: string, email: string, role: ShareRol
 }
 
 export async function deleteCloudLibrary(library: CloudLibrary) {
-  // Close access before cleanup so a concurrent edit or a delayed invite cannot resurrect the library.
-  const batch = writeBatch(firestore);
-  batch.update(libraryDoc(library.id), { deleted: true, revision: null, name: "" });
-  await batch.commit();
-  const invitations = await getDocsFromServer(members(library.id));
-  for (const invitation of invitations.docs) await changeMembership(library.id, invitation.id, null);
-  const allRevisions = await getDocsFromServer(revisions(library.id));
-  for (const revision of allRevisions.docs) await removeRevision(revision.ref);
+  // Close access first. Retries skip this step once the library is marked.
+  await runTransaction(firestore, async (transaction) => {
+    const root = libraryDoc(library.id);
+    const current = await transaction.get(root);
+    if (!current.exists()) throw new Error('Missing cloud library');
+    if (!current.data().deleted) {
+      transaction.update(root, { deleted: true, revision: null, previousRevision: null, name: '' });
+    }
+  });
+  await cleanDeletedLibrary(library.id);
+}
+
+async function cleanDeletedLibrary(id: string) {
+  const invitations = await getDocsFromServer(members(id));
+  for (const invitation of invitations.docs) await changeMembership(id, invitation.id, null);
+  const allRevisions = await getDocsFromServer(revisions(id));
+  for (const revision of allRevisions.docs) await removeRevision(revision.ref, true);
+}
+
+export async function finishDeletedLibraries(uid: string) {
+  const owned = await getDocsFromServer(query(libraries, where('ownerUid', '==', uid)));
+  for (const library of owned.docs) {
+    if (library.data().deleted === true) await cleanDeletedLibrary(library.id);
+  }
+}
+
+export async function deleteOwnedAndSharedLibraries(uid: string, email: string) {
+  const owned = await getDocsFromServer(query(libraries, where('ownerUid', '==', uid)));
+  for (const item of owned.docs) {
+    await deleteCloudLibrary({ ...item.data(), id: item.id } as CloudLibrary);
+  }
+  const address = normalizeEmail(email);
+  const shared = await getDocsFromServer(mailbox(address));
+  for (const invite of shared.docs) await changeMembership(invite.id, address, null);
 }

@@ -43,6 +43,20 @@ export function acceptWelcome() {
   setWelcome(false);
 }
 
+export function showWelcomeAfterAccountDeletion() {
+  setWelcome(true);
+}
+
+export function clearAccountSession(uid: string) {
+  if (memorySession?.uid === uid) memorySession = undefined;
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null') as Session | null;
+    if (saved?.uid === uid) localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // The in-memory session is already cleared when storage is unavailable.
+  }
+}
+
 export function beginAccountSession(uid: string, remember: boolean) {
   writeSession({ uid, remember, activity: Date.now() });
   acceptWelcome();

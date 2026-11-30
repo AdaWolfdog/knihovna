@@ -4,10 +4,11 @@ import { db } from '../db/db';
 import { useLanguage, type TranslationKey } from '../i18n';
 import { refreshVerification, sendVerification } from '../firebase/auth';
 import {
-  getCloudLibrary, importArchive, normalizeEmail, watchOwnedLibraries, watchShares, type CloudLibrary,
+  finishDeletedLibraries, getCloudLibrary, importArchive, normalizeEmail, watchOwnedLibraries, watchShares, type CloudLibrary,
 } from '../firebase/cloudLibrary';
 import { createCloudWorkspace, type SyncStatus, type CloudSession, type WorkspaceLibrary } from '../firebase/cloudWorkspace';
 import { getImportDeviceId, readLibraryArchive } from '../firebase/libraryArchive';
+import { readAccountPendingDrafts } from '../firebase/pendingWorkspaceDrafts';
 
 const deviceKey = 'knihovnik_cloud_import_device';
 const control = 'rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:opacity-50';
@@ -143,6 +144,47 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
     });
   }
 
+  async function exportDrafts() {
+    const drafts = await readAccountPendingDrafts(user.uid);
+    if (!drafts.length) {
+      setMessage('cloudNoDrafts');
+      return;
+    }
+    const contents = drafts.map(({ libraryId, baseRevision, updatedAt, archive }) => ({
+      libraryId, baseRevision, updatedAt, archive,
+    }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(contents)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'iknihovna-rozpracovane-zmeny.json';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function copyDrafts() {
+    const drafts = (await readAccountPendingDrafts(user.uid)).filter((draft) =>
+      choices.some(({ library, role }) => library.id === draft.libraryId && role !== 'reader'));
+    if (!drafts.length) {
+      setMessage('cloudNoDrafts');
+      return;
+    }
+    if (!confirm(t('cloudCopyDraftsConfirm'))) return;
+
+    const suffix = ` (${t('cloudRecoveredCopy')})`;
+    const unique = new Map(drafts.map((draft) => [JSON.stringify([draft.libraryId, draft.archive]), draft]));
+    for (const draft of unique.values()) {
+      const source = await getCloudLibrary(draft.libraryId);
+      if (source.deleted) continue;
+      const { library } = draft.archive;
+      await importArchive(user.uid, `recovery-${draft.version}`, {
+        ...draft.archive, library: { ...library, name: library.name.slice(0, 1800) + suffix },
+      });
+    }
+    setMessage('cloudCopyDraftsDone');
+  }
+
   return (
     <section aria-label={t('cloudDisplayedLibraries')} className="grid gap-3 border-t border-slate-200 pt-3">
       <label className="grid gap-1">
@@ -156,13 +198,25 @@ export function CloudLibraryPanel({ user, onSessionChange, onSyncStatus, setSign
       </label>
       {showCloud && (sync === 'failed' || sync === 'conflict') && (
         <div className="flex flex-wrap gap-2">
-          {sync !== 'conflict' && <button className={control} type="button" onClick={() => sessionRef.current?.retry()}>{t('retryBtn')}</button>}
+          <button className={control} type="button" disabled={pending}
+            onClick={() => void perform(exportDrafts)}>{t('cloudExportDrafts')}</button>
+          {sync === 'conflict' && <button className={control} type="button" disabled={pending}
+            onClick={() => void perform(copyDrafts)}>{t('cloudCopyDrafts')}</button>}
+          <button className={control} type="button" disabled={pending}
+            onClick={() => sessionRef.current?.retry()}>{t('retryBtn')}</button>
           <button className={control} type="button" onClick={() => {
             if (confirm(t('cloudReloadConfirm'))) void sessionRef.current?.reload().catch(error);
           }}>{t('cloudReload')}</button>
         </div>
       )}
       <button className={button} type="button" disabled={pending || !owned} onClick={transfer}>{t('cloudImport')}</button>
+      <button className={control} type="button" disabled={pending || !owned} onClick={() => {
+        if (!maySwitch() || !confirm(t('cloudCleanupConfirm'))) return;
+        void perform(async () => {
+          await finishDeletedLibraries(user.uid);
+          setMessage('cloudCleanupDone');
+        });
+      }}>{t('cloudFinishDeletion')}</button>
       {!verified && (
         <div className="grid gap-1 border-t border-slate-200 pt-2">
           <p className="text-sm">{t('cloudVerifyPrompt')}</p>

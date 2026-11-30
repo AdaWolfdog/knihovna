@@ -22,4 +22,4 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npm ci
-      - run: npx --yes --package=firebase-tools@15.37.0 firebase emulators:exec --only firestore --project demo-iknihovna "npx vitest run src/firebase/cloudLibrary.test.ts"
+      - run: npx --yes --package=firebase-tools@15.37.0 firebase emulators:exec --only firestore,auth --project demo-iknihovna "npx vitest run --maxWorkers=1"

@@ -2,13 +2,20 @@ import Dexie, { type Transaction } from 'dexie';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { LibraryDatabase } from '../db/db';
 import {
-  changeMembership, createCloudLibrary, deleteCloudLibrary, getCloudLibrary, loadArchive,
-  normalizeEmail, RevisionConflict, saveArchives, watchLibrary, watchMembers,
+  changeMembership, createCloudLibrary, deleteCloudLibrary, getCloudLibrary,
+  loadArchiveVersion, normalizeEmail, RevisionConflict, saveArchives, watchLibrary, watchMembers,
   type CloudLibrary, type LibraryRole,
 } from './cloudLibrary';
 import type { DatabaseScope, LibraryManagement } from '../db/DatabaseContext';
 import { readLibraryArchive, type LibraryArchive } from './libraryArchive';
 import { WorkspaceKeys } from './workspaceArchive';
+import {
+  createDraftActorId, deletePendingWorkspaceDraftIfUnchanged,
+  isDraftActorActive, readAccountPendingDrafts, readPendingWorkspaceDrafts, savePendingWorkspaceDraft,
+  type PendingWorkspaceDraft, updateDraftActor,
+} from './pendingWorkspaceDrafts';
+
+export { clearPendingWorkspaceDraftsForAccount as clearAccountPendingDrafts } from './pendingWorkspaceDrafts';
 
 export type SyncStatus = 'loading' | 'ready' | 'saving' | 'failed' | 'conflict';
 
@@ -16,8 +23,10 @@ export interface CloudSession extends DatabaseScope {
   id: string;
   close: () => void;
   hasChanges: () => boolean;
+  hasRecoveredData: () => boolean;
   retry: () => void;
   reload: () => Promise<void>;
+  readPendingDrafts: () => Promise<PendingWorkspaceDraft[]>;
 }
 
 export interface WorkspaceLibrary { library: CloudLibrary; role: LibraryRole }
@@ -28,6 +37,9 @@ interface LibraryState {
   localId?: number;
   revision?: string | null;
   base?: string;
+  recovered?: boolean;
+  pendingConflict?: boolean;
+  pendingSources?: PendingWorkspaceDraft[];
   stop?: () => void;
   refreshing?: boolean;
 }
@@ -48,6 +60,7 @@ export function createCloudWorkspace(
   const states = new Map<string, LibraryState>();
   const roles = new Map<number, LibraryRole>();
   const keys = new WorkspaceKeys();
+  const actorId = createDraftActorId();
   const internal = new WeakSet<Transaction>();
   const observed = new WeakSet<Transaction>();
   let dirty = false;
@@ -56,9 +69,15 @@ export function createCloudWorkspace(
   let reloading = false;
   let closed = false;
   let timer: ReturnType<typeof setTimeout>;
+  let draftWriteQueue: Promise<void> = Promise.resolve();
+  const actorHeartbeat = setInterval(() => {
+    void updateDraftActor(uid, actorId).catch((error) => console.error('Could not refresh pending draft lease:', error));
+  }, 20_000);
+  void updateDraftActor(uid, actorId).catch((error) => console.error('Could not start pending draft lease:', error));
 
   const canEdit = (libraryId?: number) => !reloading && libraryId !== undefined
-    && ['owner', 'editor'].includes(roles.get(libraryId) ?? '');
+    && ['owner', 'editor'].includes(roles.get(libraryId) ?? '')
+    && ![...states.values()].some((state) => state.localId === libraryId && (state.recovered || state.pendingConflict));
 
   async function replace(id: number, archive?: LibraryArchive, apply?: () => boolean) {
     return db.transaction('rw', tables, async () => {
@@ -78,63 +97,125 @@ export function createCloudWorkspace(
     });
   }
 
-  async function load(id: string, state: LibraryState, force = false) {
+  async function load(id: string, state: LibraryState, force = false, ignorePending = false) {
     const requested = state.latest.revision;
     let head = state.latest;
     let archive: LibraryArchive;
+    let recovered = false;
     try {
-      archive = await loadArchive(head);
+      const loaded = await loadArchiveVersion(head);
+      archive = loaded.archive;
+      recovered = loaded.recovered;
     } catch (error) {
       const newer = await getCloudLibrary(id);
       if (newer.revision === head.revision) throw error;
       head = newer;
-      archive = await loadArchive(head);
+      const loaded = await loadArchiveVersion(head);
+      archive = loaded.archive;
+      recovered = loaded.recovered;
     }
 
     const mapped = keys.read(id, archive);
-    const localId = mapped.archive.library.id!;
+    mapped.commit();
+    const pendingDrafts = ignorePending || state.role === 'reader' || recovered
+      ? [] : await readPendingWorkspaceDrafts(uid, id);
+    const activeDrafts = await Promise.all(pendingDrafts.map((draft) => isDraftActorActive(uid, draft.actorId)));
+    const activeFromAnotherTab = pendingDrafts.some((draft, index) => activeDrafts[index] && draft.actorId !== actorId);
+    const candidates = pendingDrafts.filter((draft, index) => !activeDrafts[index] || draft.actorId === actorId);
+    const eligibleDrafts = candidates.filter((draft) => draft.baseRevision === head.revision);
+    const staleDrafts = candidates.filter((draft) => draft.baseRevision !== head.revision);
+    const fingerprint = (draft: PendingWorkspaceDraft) => serialized(draft.archive);
+    const uniqueDrafts = [...new Map(eligibleDrafts.map((draft) => [fingerprint(draft), draft])).values()];
+    const restoreDraft = !recovered && !activeFromAnotherTab && staleDrafts.length === 0 && uniqueDrafts.length === 1
+      ? uniqueDrafts[0] : undefined;
+    const draftConflict = !recovered && pendingDrafts.length > 0 && (activeFromAnotherTab || !restoreDraft);
+    const restored = restoreDraft ? keys.read(id, restoreDraft.archive) : undefined;
+    const selected = restored ?? mapped;
+    const localId = selected.archive.library.id!;
     const stillCurrent = () => states.get(id) === state && (force || !dirty)
       && (state.latest.revision === head.revision || state.latest.revision === requested);
-    if (!await replace(localId, mapped.archive, () => {
+    if (!await replace(localId, selected.archive, () => {
       if (!stillCurrent()) return false;
       state.localId ??= localId;
       return true;
     }) || states.get(id) !== state) return;
-    mapped.commit();
+    selected.commit();
     state.localId = localId;
+    state.recovered = recovered;
+    state.pendingConflict = draftConflict;
+    state.pendingSources = restoreDraft
+      ? eligibleDrafts.filter((draft) => fingerprint(draft) === fingerprint(restoreDraft)) : [];
     state.revision = head.revision;
     state.latest = head;
     state.base = serialized(mapped.archive);
     state.refreshing = false;
     roles.set(localId, state.role);
+    if (draftConflict) {
+      blocked = true;
+    } else if (restoreDraft) {
+      dirty = true;
+    }
   }
 
   async function save() {
     const changed = await db.transaction('r', tables, async () => {
       const writes = [];
       for (const [id, state] of states) {
-        if (!state.localId || state.role === 'reader' || state.refreshing) continue;
+        if (!state.localId || state.role === 'reader' || state.refreshing || state.recovered) continue;
         const archive = await readLibraryArchive(db, state.localId);
         const base = serialized(archive);
-        if (base !== state.base) writes.push({ id, state, base, mapped: keys.write(id, archive) });
+        if (base !== state.base) writes.push({ id, state, base, previous: state.revision ?? null, mapped: keys.write(id, archive) });
       }
       return writes;
     });
     if (!changed.length || closed) return;
 
-    const revisions = await saveArchives(uid, changed.map(({ id, state, mapped }) => ({
-      id, previous: state.revision!, archive: mapped.archive,
+    const drafts = await queueDraftWrites(changed);
+    const sourceDrafts = changed.map(({ state }) => state.pendingSources ?? []);
+
+    const revisions = await saveArchives(uid, changed.map(({ id, previous, mapped }) => ({
+      id, previous, archive: mapped.archive,
     })));
     changed.forEach(({ id, state, base, mapped }, index) => {
       if (states.get(id) !== state) return;
       mapped.commit();
       state.base = base;
       state.revision = revisions[index];
+      state.pendingConflict = false;
+      state.pendingSources = [];
     });
+    await Promise.all(drafts.flatMap((draft, index) => [
+      deletePendingWorkspaceDraftIfUnchanged(draft, actorId),
+      ...sourceDrafts[index].map((source) => deletePendingWorkspaceDraftIfUnchanged(source, actorId)),
+    ]));
     await Promise.all(changed.map(async ({ id, state }) => {
       if (states.get(id) !== state) return;
       state.latest = await getCloudLibrary(id);
     }));
+  }
+
+  function queueDraftWrites(changes: Array<{ id: string; previous: string | null; mapped: { archive: LibraryArchive } }>) {
+    const write = draftWriteQueue.then(() => Promise.all(changes.map(({ id, previous, mapped }) =>
+      savePendingWorkspaceDraft(uid, id, actorId, previous, mapped.archive))));
+    draftWriteQueue = write.then(() => undefined).catch((error) => {
+      console.error('Could not persist pending cloud changes:', error);
+    });
+    return write;
+  }
+
+  async function persistUnsyncedSnapshots() {
+    const changes = await db.transaction('r', tables, async () => {
+      const writes = [];
+      for (const [id, state] of states) {
+        if (!state.localId || state.role === 'reader' || state.refreshing || state.recovered || state.pendingConflict) continue;
+        const archive = await readLibraryArchive(db, state.localId);
+        if (serialized(archive) !== state.base) {
+          writes.push({ id, previous: state.revision ?? null, mapped: keys.write(id, archive) });
+        }
+      }
+      return writes;
+    });
+    await queueDraftWrites(changes);
   }
 
   async function flush() {
@@ -154,7 +235,12 @@ export function createCloudWorkspace(
         onStatus('loading');
         await load(...stale);
       }
-      if (!closed) onStatus('ready');
+      if (!closed) {
+        const hasConflict = [...states.values()].some((state) => state.pendingConflict);
+        const hasRecovered = [...states.values()].some((state) => state.recovered);
+        blocked ||= hasConflict;
+        onStatus(hasConflict ? 'conflict' : hasRecovered ? 'failed' : 'ready');
+      }
     } catch (error) {
       if (!closed) {
         dirty = true;
@@ -174,6 +260,9 @@ export function createCloudWorkspace(
     tx.on('complete', () => {
       if (closed) return;
       dirty = true;
+      void persistUnsyncedSnapshots().catch((error) => {
+        console.error('Could not persist pending cloud changes:', error);
+      });
       if (blocked) return;
       onStatus('saving');
       clearTimeout(timer);
@@ -265,20 +354,36 @@ export function createCloudWorkspace(
       void flush();
     },
     hasChanges: () => dirty || working,
-    retry: () => { blocked = false; void flush(); },
+    hasRecoveredData: () => [...states.values()].some((state) => state.recovered),
+    readPendingDrafts: () => readAccountPendingDrafts(uid),
+    retry: () => {
+      for (const state of states.values()) {
+        if (state.pendingConflict) state.refreshing = true;
+      }
+      blocked = false;
+      void flush();
+    },
     reload: async () => {
       if (closed || working) return;
       working = true;
       reloading = true;
       onStatus('loading');
       try {
+        await draftWriteQueue;
+        const draftsToDiscard = (await Promise.all([...states.keys()].map((id) => readPendingWorkspaceDrafts(uid, id))))
+          .flat();
         for (const [id, state] of states) {
           state.latest = await getCloudLibrary(id);
-          await load(id, state, true);
+          await load(id, state, true, true);
         }
-        dirty = false;
-        blocked = false;
-        if (!closed) onStatus('ready');
+        await Promise.all(draftsToDiscard.filter((draft) => !states.get(draft.libraryId)?.recovered).map((draft) =>
+          deletePendingWorkspaceDraftIfUnchanged(draft, actorId).catch(() => undefined)));
+        dirty = [...states.values()].some((state) => Boolean(state.pendingSources?.length));
+        blocked = [...states.values()].some((state) => state.pendingConflict);
+        if (!closed) {
+          const hasRecovered = [...states.values()].some((state) => state.recovered);
+          onStatus(blocked ? 'conflict' : hasRecovered ? 'failed' : 'ready');
+        }
       } catch (error) {
         blocked = true;
         if (!closed) onStatus('failed');
@@ -292,6 +397,8 @@ export function createCloudWorkspace(
     close: () => {
       closed = true;
       clearTimeout(timer);
+      clearInterval(actorHeartbeat);
+      void updateDraftActor(uid, actorId, false).catch((error) => console.error('Could not close pending draft lease:', error));
       for (const { stop } of states.values()) stop?.();
       states.clear();
       roles.clear();

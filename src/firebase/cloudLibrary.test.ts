@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   collection, connectFirestoreEmulator, doc, getDocFromServer, getDocsFromServer, getFirestore,
-  setDoc, terminate, updateDoc, where, query, writeBatch,
+  setDoc, terminate, updateDoc, where, query,
 } from 'firebase/firestore';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { LibraryDatabase, moveBookToShelf } from '../db/db';
@@ -12,6 +12,7 @@ import {
   changeMembership, deleteCloudLibrary, getCloudLibrary, importArchive, loadArchive, RevisionConflict, saveArchive, saveArchives,
 } from './cloudLibrary';
 import { createCloudWorkspace } from './cloudWorkspace';
+import { appendDraftChunk, publishDraft, startDraft } from './firestoreTestSupport';
 import { decodeArchive, getImportDeviceId, readLibraryArchive, splitArchive, type LibraryArchive } from './libraryArchive';
 
 vi.mock('./auth', async () => {
@@ -134,8 +135,8 @@ describe.runIf(Boolean(host))('Firestore rules and cloud migration', () => {
     await expect(setDoc(invite(editor, 'other@example.com'), { role: 'reader' })).rejects.toMatchObject(forbidden);
 
     const draft = doc(reference(editor), 'revisions', 'editor-draft');
-    await setDoc(draft, { authorUid: 'editor', count: 1, sealed: false });
-    await setDoc(doc(draft, 'chunks', '0'), { text: JSON.stringify({ ...source, books: [] }) });
+    await startDraft(draft, 'editor', 1);
+    await appendDraftChunk(editor, draft, 0, JSON.stringify({ ...source, books: [] }));
     await expect(getDocFromServer(doc(reference(reader), 'revisions', 'editor-draft', 'chunks', '0')))
       .rejects.toMatchObject(forbidden);
     await expect(updateDoc(reference(editor), { revision: 'editor-draft' })).rejects.toMatchObject(forbidden);
@@ -188,10 +189,7 @@ describe.runIf(Boolean(host))('Firestore rules and cloud migration', () => {
     ])).rejects.toThrow(RevisionConflict);
     expect((await getCloudLibrary(secondId)).revision).toBe(currentSecond.revision);
     await expect(saveArchive(id, 'owner', first.revision, source)).rejects.toThrow(RevisionConflict);
-    const publish = writeBatch(editor);
-    publish.update(draft, { sealed: true });
-    publish.update(reference(editor), { revision: draft.id });
-    await publish.commit();
+    await publishDraft(editor, reference(editor), draft, (await getCloudLibrary(id)).revision);
     expect((await loadArchive(await getCloudLibrary(id))).books).toEqual([]);
     await changeMembership(id, 'editor@example.com', 'reader');
     await expect(setDoc(doc(reference(editor), 'revisions', 'new-draft'), {

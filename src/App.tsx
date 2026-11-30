@@ -1,6 +1,7 @@
 import { acceptWelcome, needsWelcome } from './firebase/accountSession';
 import type { User } from 'firebase/auth';
 import { WelcomeScreen } from './components/WelcomeScreen';
+import { EmailVerificationScreen } from './components/EmailVerificationScreen';
 import { DatabaseContext, useDatabase } from './db/DatabaseContext';
 import type { CloudSession, SyncStatus } from './firebase/cloudWorkspace';
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
@@ -93,7 +94,10 @@ function AppContent({ user, signOutGuard }: { user: User | null; signOutGuard: {
       {session && syncStatus !== 'ready' && (
         <div className="mx-auto w-full max-w-6xl px-4 pt-3 text-sm text-slate-700 wrap-anywhere">
           <p role={syncStatus === 'failed' || syncStatus === 'conflict' ? 'alert' : 'status'} className="mt-1">
-              {t(syncStatus === 'loading' ? 'cloudLoading' : syncStatus === 'saving' ? 'cloudSaving' : syncStatus === 'conflict' ? 'cloudConflict' : 'cloudSyncFailed')}
+              {t(syncStatus === 'loading' ? 'cloudLoading'
+                : syncStatus === 'saving' ? 'cloudSaving'
+                  : syncStatus === 'conflict' ? 'cloudConflict'
+                    : session.hasRecoveredData() ? 'cloudPreviousRevision' : 'cloudSyncFailed')}
           </p>
         </div>
       )}
@@ -129,6 +133,7 @@ function rememberEntry() {
 function AppEntry() {
   const { t } = useLanguage();
   const [user, setUser] = useState<User | null | undefined>();
+  const [verifiedUid, setVerifiedUid] = useState<string | null>(null);
   const signOutGuard = useRef<(silent?: boolean) => boolean>(() => true);
   const [canEnter, setCanEnter] = useState<boolean | undefined>(() => {
     try {
@@ -146,14 +151,24 @@ function AppEntry() {
       if (!active) return;
       stop = watchAccount((next, showWelcome) => {
         if (!active) return;
-        if (next) {
+        if (next?.emailVerified) {
+          setVerifiedUid(next.uid);
           rememberEntry();
           setCanEnter(true);
-        } else if (showWelcome) setCanEnter(false);
+        } else if (next) {
+          setVerifiedUid(null);
+          setCanEnter(false);
+        } else {
+          setVerifiedUid(null);
+          if (showWelcome) setCanEnter(false);
+        }
         setUser(next);
       }, () => signOutGuard.current(true));
     }).catch(() => {
-      if (active) setUser(null);
+      if (active) {
+        setUser(null);
+        setCanEnter(false);
+      }
     });
     return () => {
       active = false;
@@ -175,6 +190,14 @@ function AppEntry() {
 
   if (user === undefined || (!user && canEnter === undefined)) {
     return <main className="welcome-screen"><p role="status">{t('accountLoading')}</p></main>;
+  }
+
+  if (user && verifiedUid !== user.uid) {
+    return <EmailVerificationScreen user={user} onVerified={() => {
+      setVerifiedUid(user.uid);
+      rememberEntry();
+      setCanEnter(true);
+    }} />;
   }
 
   if (canEnter || user) return <AppContent user={user} signOutGuard={signOutGuard} />;

@@ -4,6 +4,7 @@
     "indexes": "firestore.indexes.json"
   },
   "emulators": {
-    "firestore": { "port": 8087 }
+    "firestore": { "port": 8087 },
+    "auth": { "port": 9099 }
   }
 }
